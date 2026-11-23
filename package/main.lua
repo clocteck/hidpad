@@ -1,3 +1,4 @@
+-- [HoloCubic platform](https://clocteck.com/pages/holocubic) | [ClocTeck website](https://clocteck.com/)
 local APP = {
   VERSION = "1.1.1",
   APP_DIR = "/sd/apps/hidpad",

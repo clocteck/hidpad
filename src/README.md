@@ -207,3 +207,5 @@ cmake --build E:\cubicsrc\APPS\hidpad_build --target so
 
 Parser 回归测试位于 `src/tests/hid_report_parser_test.c`，覆盖通用 Report Map、长
 Report Map、Digitizer 排除、BTP 报告和独立 D-pad Usage。
+
+设备资料：[HoloCubic 平台介绍](https://clocteck.com/pages/holocubic) · [ClocTeck 官网](https://clocteck.com/)

@@ -4,6 +4,8 @@ Version / 版本：**1.1.1**
 
 [中文](#中文) · [English](#english)
 
+设备资料：[HoloCubic 平台介绍](https://clocteck.com/pages/holocubic) · [ClocTeck 官网](https://clocteck.com/)
+
 ## 中文
 
 1.1.1：恢复首选手柄不在场时自动连接其他受支持手柄；暂时关闭 Q34/Q36 无输入
