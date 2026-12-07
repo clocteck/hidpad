@@ -1,6 +1,6 @@
 -- [HoloCubic platform](https://clocteck.com/pages/holocubic) | [ClocTeck website](https://clocteck.com/)
 local APP = {
-  VERSION = "1.1.1",
+  VERSION = "1.2.1",
   APP_DIR = "/sd/apps/hidpad",
   MODULE_PATH = "/sd/apps/hidpad/modules/hidpad.so",
   CONFIG_PATH = "/sd/apps/hidpad/config.json",
@@ -522,6 +522,7 @@ local function state_snapshot()
     ok = S.driver ~= nil,
     version = APP.VERSION,
     language = read_language(),
+    classic_supported = S.raw.classic_supported == true,
     auto_connect_supported = S.driver ~= nil and type(S.driver.set_auto_connect) == "function",
     enabled = S.enabled,
     source = APP.SOURCE,
@@ -534,6 +535,7 @@ local function state_snapshot()
     connected = S.raw.connected == true,
     ready = S.raw.ready == true,
     started = S.raw.started == true,
+    transport = S.raw.transport or "ble",
     scanning = S.raw.scanning == true,
     command_id = S.raw.command_id or 0,
     command_kind = S.raw.command_kind or "none",
@@ -573,6 +575,7 @@ local function input_snapshot()
     connected = S.raw.connected == true,
     ready = S.raw.ready == true,
     started = S.raw.started == true,
+    transport = S.raw.transport or "ble",
     scanning = S.raw.scanning == true,
     command_id = S.raw.command_id or 0,
     command_kind = S.raw.command_kind or "none",
@@ -605,6 +608,7 @@ local function service_status()
     connected = S.raw.connected == true,
     ready = S.raw.ready == true,
     started = S.raw.started == true,
+    transport = S.raw.transport or "ble",
     scanning = S.raw.scanning == true,
     command_id = S.raw.command_id or 0,
     command_kind = S.raw.command_kind or "none",
@@ -695,6 +699,10 @@ local function handle_command(topic, payload)
   end
   if topic == "scan_devices" then
     if not S.enabled then return false, "蓝牙手柄已禁用" end
+    if doc.transport == "classic" then
+      if not S.raw.classic_supported then return false, "Classic Bluetooth unavailable" end
+      return driver_call("scan", "classic")
+    end
     return driver_call("scan")
   end
   if topic == "connect_device" then

@@ -10,7 +10,7 @@ const elements=new Map();const el=id=>{if(!elements.has(id))elements.set(id,new 
 const html=fs.readFileSync(path.join(__dirname,'../../package/main.html'),'utf8');
 const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
 new vm.Script(script);
-const state={ok:true,language:'en',enabled:true,auto_connect_supported:true,started:true,ready:true,connected:true,
+const state={ok:true,classic_supported:true,transport:'ble',language:'en',enabled:true,auto_connect_supported:true,started:true,ready:true,connected:true,
  phase:'ready',config:{auto_connect:true},raw:{},output:{buttons:0},last_error:'',command_id:0,command_status:'none'};
 let response;
 const context=vm.createContext({document:{getElementById:el,querySelectorAll:()=>[],documentElement:{},title:''},

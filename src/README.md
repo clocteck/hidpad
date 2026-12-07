@@ -1,6 +1,12 @@
-# HID Pad Service 1.1.1 / Module 1.1.51
+# HID Pad Service 1.2.1 / Module 1.2.1
 
 ## 本次更新
+
+- 1.2.1 使用主固件可选 C Host 接口。向 /hidpad/api/command 发送 {"topic":"scan_devices","payload":{"transport":"classic"}}，再用 connect_device 选择扫描到的地址。省略 transport 则扫描 BLE。
+- classic_pad.inc 在原 worker 内完成扫描、ACL、加密配对、HID Control 和 Interrupt 建链，可解析 PS4 的 0x01 和 0x11 报告，以及带 HIDP 头和 ID 的 17 或 18 字节 Xbox 0x01 报告。Xbox 0x02 仅更新主键。具体型号的配对及输入仍需实测。
+- 经典蓝牙要求固件支持加密及 `MODULE_BT_CAP_RAM_BONDS`。主固件只在 PSRAM 中缓存最多 8 条密钥，重启清空。首选地址用于寻呼，地址变化时需要重新扫描。
+- 经典蓝牙首选手柄在开机 10 秒后开始自动寻呼，每次最长 5.2 秒，连续失败后按 5、10、20 秒退避。手动选中手柄后仍保留最长 20 秒的寻呼时间。加密且收到可解码报告才置 ready。未知格式可通过 /hidpad/api/diagnostics 查看报告前缀、通道和时隙统计。交互式 PIN 和数字确认暂不支持。
+- src/tests/classic_pad_test.c 包含原 BLE 状态机测试，再用模拟事件验证切换、配对、双通道和按键。编译测试时同时链接 hid_report_parser.c，并将主固件 src/dynmod 加到头文件路径。
 
 - 1.1.1 恢复自动连接回退：优先连接已保存地址；未发现该地址时，仍可自动连接
   名称匹配 Xbox、Q34/Q36、BTP 或 Flydigi 的手柄。保存地址不再限制其他候选。
@@ -36,7 +42,7 @@
 `src/tests/service_state_test.py` 使用 Lua 5.4（lupa）检查持久化与错误恢复；
 `node src/tests/web_state_test.cjs` 检查页面异步结果及旧错误清除。
 
-`hidpad` 是 Cubic Lua 的常驻 BLE 手柄服务。`hidpad.so` 负责扫描、连接、配对、
+`hidpad` 是 Cubic Lua 的常驻蓝牙手柄服务。`hidpad.so` 负责扫描、连接、配对、
 GATT 发现、CCCD 订阅和输入报告解码；`main.lua` 负责校准、按键映射、Web/IPC
 管理，并把标准化状态发布到 `controller` source `ble-main`。
 
@@ -45,7 +51,7 @@ BLE HID/Android 智连模式的兼容链路。
 
 ## 基本原则
 
-- 所有手柄由 `.so` 独占一个 BLE session，连接后使用加密配对。
+- 由原生模块独占一个 BLE 或经典蓝牙会话，两者互斥。
 - CCCD 始终通过 descriptor discovery 查找 `0x2902`，不猜测 `value_handle + 1`。
 - 手动扫描只更新设备列表；连接就绪后保存首选地址，自动扫描优先连接它，
   未发现时可连接其他名称匹配的受支持手柄。

@@ -1,6 +1,6 @@
 # HID Pad
 
-Version / 版本：**1.1.1**
+Version / 版本：**1.2.1**
 
 [中文](#中文) · [English](#english)
 
@@ -8,17 +8,19 @@ Version / 版本：**1.1.1**
 
 ## 中文
 
+1.2.1 可实验性解析经典蓝牙 PS4 和 Xbox 格式的输入，具体手柄仍需实测。手柄进入配对快闪后，选择“扫描经典蓝牙”，在列表里选中目标并连接。连接后按一下按键。只有两个 HID 通道都已建立且收到有效输入才会就绪。经典蓝牙连接会加密。手柄密钥缓存在小电视的内存中，重启小电视后可能需要重新配对。手柄地址变化时请重新扫描配对。切换回 BLE 前先断开当前手柄。需要提供原生经典蓝牙接口的 S3 固件，旧固件仍可使用 BLE。
+
 1.1.1：恢复首选手柄不在场时自动连接其他受支持手柄；暂时关闭 Q34/Q36 无输入
 通知时的主动断线恢复，全零扫描地址的根因仍在排查。
 
-Holo / Cubic Lua 的常驻 BLE 手柄服务。连接一个手柄，将按键、双摇杆和扳机统一发布到 `controller` 的 `ble-main` 输入源，供游戏等应用使用。
+Holo / Cubic Lua 的常驻蓝牙手柄服务。连接一个手柄，将按键、双摇杆和扳机统一发布到 `controller` 的 `ble-main` 输入源，供游戏等应用使用。
 
 网页 `/hidpad/` 提供扫描、连接、默认开启的自动连接、校准、死区和按键映射，支持简中、繁中、英文、日文。语言默认读取 `/sd/settings.json`，再回退到 `/sd/apps/settings.json` 的 `language` / `locale` / `lang` 字段，也可在页面右上角选择。
 
 ### 项目架构
 
 ```text
-BLE 手柄 → hidpad.so → main.lua → controller / ble-main → 应用
+BLE / 经典蓝牙手柄 → hidpad.so → main.lua → controller / ble-main → 应用
                             ↕
                         Web / IPC
 ```
@@ -43,7 +45,7 @@ BLE 手柄 → hidpad.so → main.lua → controller / ble-main → 应用
 | 北通 BFM | 含 KP20D 的 HID 输入、厂商会话和保活适配 |
 | 通用 BLE HID 手柄 | 根据 Report Map 解析方向键、按键、摇杆和扳机 |
 
-这是已实现的协议范围，不代表同品牌所有型号均已验证。当前服务不接入经典蓝牙 HID、USB 或 2.4G 接收器。**Q37 Pro D 档、GameSir Cyclone 2 尚未确认兼容**；扫描识别到名称不等于输入协议兼容。
+这是已实现的协议范围，不代表同品牌所有型号均已验证。经典蓝牙目前可解析 PS4 基本和扩展输入，以及两种 Xbox 格式的输入报告，暂不支持 USB 或 2.4G 接收器。**Q37 Pro D 档、GameSir Cyclone 2 尚未确认兼容**；扫描识别到名称不等于输入协议兼容。
 
 ### 如何增加手柄
 
@@ -60,18 +62,20 @@ BLE 手柄 → hidpad.so → main.lua → controller / ble-main → 应用
 
 ## English
 
+1.2.1 adds experimental Classic Bluetooth support for PS4 and Xbox input formats. The firmware caches Classic link keys in RAM. You may need to pair again after rebooting the device. Scan and pair again if the address changes. Enter pairing mode, scan with the Classic Bluetooth button, select the controller and connect. Press a button to check input. The driver waits for both HID channels and a valid PS4 or Xbox report before marking the pad ready. The S3 firmware must provide the Classic host API. BLE still works on older firmware.
+
 1.1.1 restores auto-connect fallback when the preferred controller is absent.
 Q34/Q36 proactive reconnection on missing input notifications is temporarily disabled;
 the cause of all-zero scan addresses is still under investigation.
 
-A persistent BLE controller service for Holo / Cubic Lua. It connects one controller and publishes normalized buttons, dual sticks and triggers to the `controller` source `ble-main` for games and other apps.
+A persistent Bluetooth controller service for Holo / Cubic Lua. It connects one controller and publishes normalized buttons, dual sticks and triggers to the `controller` source `ble-main` for games and other apps.
 
 The `/hidpad/` page provides scanning, connection, auto-connect (on by default), calibration, deadzone and button mapping. It supports Simplified Chinese, Traditional Chinese, English and Japanese. The default language comes from `language` / `locale` / `lang` in `/sd/settings.json`, falling back to `/sd/apps/settings.json`. A page-level language selector is also available.
 
 ### Architecture
 
 ```text
-BLE controller → hidpad.so → main.lua → controller / ble-main → apps
+BLE / Classic Bluetooth controller → hidpad.so → main.lua → controller / ble-main → apps
                                 ↕
                             Web / IPC
 ```
@@ -96,7 +100,7 @@ On firmware with event callbacks, a dedicated worker serializes BLE operations. 
 | BTP / BETOP BFM | Includes KP20D HID input, vendor session and keepalive handling |
 | Generic BLE HID controllers | Report Map-based D-pad, button, stick and trigger decoding |
 
-This describes implemented protocols, not verified support for every model from a brand. The service does not connect through Classic Bluetooth HID, USB or 2.4 GHz receivers. **Q37 Pro D mode and GameSir Cyclone 2 remain unverified.** Recognizing a device name does not establish input compatibility.
+This describes implemented protocols, not verified support for every model from a brand. USB and 2.4 GHz receivers are unsupported. **Q37 Pro D mode and GameSir Cyclone 2 remain unverified.** Recognizing a device name does not establish input compatibility.
 
 ### Adding a controller
 
