@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define HIDPAD_VERSION "1.2.1"
+#define HIDPAD_VERSION "1.1.51"
 #define HIDPAD_EXPORT __attribute__((visibility("default")))
 #define HIDPAD_MAX_REPORTS 12
 #define HIDPAD_MAX_SCAN_RESULTS 16
@@ -139,7 +139,6 @@ typedef struct hidpad_host_api_t {
     hidpad_sync_api_t sync;
     hidpad_lua_api_t lua;
     hidpad_ble_api_t ble;
-    module_bt_api_t bt;
     hidpad_runtime_api_t runtime;
 } hidpad_host_api_t;
 
@@ -204,18 +203,12 @@ typedef enum driver_phase_t {
     PHASE_READY,
     PHASE_WAIT_RESCAN,
     PHASE_ERROR,
-    PHASE_CLASSIC_CONTROL,
-    PHASE_CLASSIC_INTERRUPT,
-    PHASE_CLASSIC_INPUT,
 } driver_phase_t;
 
 typedef enum device_profile_t {
     DEVICE_PROFILE_HID = 0,
     DEVICE_PROFILE_Q36,
     DEVICE_PROFILE_XBOX,
-    DEVICE_PROFILE_CLASSIC_PS,
-    DEVICE_PROFILE_CLASSIC_HID,
-    DEVICE_PROFILE_CLASSIC_XBOX,
 } device_profile_t;
 
 typedef enum pending_read_t {
@@ -235,7 +228,6 @@ typedef enum worker_command_t {
     WORKER_COMMAND_DISCONNECT,
     WORKER_COMMAND_PAIR,
     WORKER_COMMAND_FORGET,
-    WORKER_COMMAND_SCAN_CLASSIC,
 } worker_command_t;
 
 typedef struct report_characteristic_t {
@@ -307,20 +299,8 @@ typedef struct vendor_channel_t {
     uint8_t flydigi_nus_notify;
 } vendor_channel_t;
 
-typedef struct classic_pad_t {
-    module_bt_session_t session;
-    module_bt_event_t event;
-    module_bt_stats_t stats;
-    uint32_t deadline, last_irq, last_reason;
-    int32_t last_status;
-    uint16_t control, interrupt;
-    uint8_t active;
-    uint32_t device_class[HIDPAD_MAX_SCAN_RESULTS];
-} classic_pad_t;
-
-/* Keep the Classic event buffer in the existing PSRAM allocation. */
+/* Scan/discovery/configuration data is not touched by the ready input path. */
 typedef struct hidpad_cold_state_t {
-    classic_pad_t classic;
     /* Configuration/diagnostics and command bookkeeping are not input state. */
     uint32_t command_id;
     uint32_t command_deadline_ms;
@@ -473,7 +453,7 @@ static const module_manifest_t s_manifest = {
     sizeof(module_manifest_t),
     "hidpad",
     HIDPAD_VERSION,
-    "BLE HID and Classic Bluetooth PS gamepad driver",
+    "BLE HID gamepad driver with Xbox, Q34 and Q36 compatibility",
     0,
     MODULE_BOOTSTRAP_ABI_VERSION,
 };
@@ -563,17 +543,6 @@ static int32_t resolve_host(module_host_resolve_v2_fn resolve, void *resolve_ctx
                             s_host.ble.gap_forget_device);
     HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BLE_GAP_CLEAR_BONDS_V1,
                             s_host.ble.gap_clear_bonds);
-    HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_OPEN_V1, s_host.bt.open);
-    HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_CLOSE_V1, s_host.bt.close);
-    HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_GET_CAPABILITIES_V1, s_host.bt.get_capabilities);
-    HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_GET_STATS_V1, s_host.bt.get_stats);
-    HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_EVENT_POLL_V1, s_host.bt.event_poll);
-    HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_GAP_SCAN_V1, s_host.bt.gap_scan);
-    HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_GAP_CONNECT_V1, s_host.bt.gap_connect);
-    HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_GAP_DISCONNECT_V1, s_host.bt.gap_disconnect);
-    HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_GAP_PAIR_V1, s_host.bt.gap_pair);
-    HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_GAP_FORGET_DEVICE_V1, s_host.bt.gap_forget_device);
-    HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_L2CAP_CONNECT_V1, s_host.bt.l2cap_connect);
     HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_TASK_CREATE_EX_V1, s_host.task.create_ex);
     HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_SYNC_CREATE_COUNTING_V1, s_host.sync.create_counting);
     HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_SYNC_CREATE_MUTEX_V1, s_host.sync.create_mutex);
@@ -773,9 +742,6 @@ static const char *phase_text(driver_phase_t phase)
     case PHASE_SELECT_DEVICE: return "select_device";
     case PHASE_CONNECTING: return "connecting";
     case PHASE_PAIRING: return "pairing";
-    case PHASE_CLASSIC_CONTROL: return "hid_control";
-    case PHASE_CLASSIC_INTERRUPT: return "hid_interrupt";
-    case PHASE_CLASSIC_INPUT: return "waiting_input";
     case PHASE_EXCHANGE_MTU: return "exchange_mtu";
     case PHASE_DISCOVER_SERVICES: return "discover_services";
     case PHASE_DISCOVER_CHARACTERISTICS: return "discover_characteristics";
@@ -796,9 +762,6 @@ static const char *phase_text(driver_phase_t phase)
 
 static const char *profile_text(device_profile_t profile)
 {
-    if (profile == DEVICE_PROFILE_CLASSIC_HID) return "classic-hid";
-    if (profile == DEVICE_PROFILE_CLASSIC_XBOX) return "classic-xbox";
-    if (profile == DEVICE_PROFILE_CLASSIC_PS) return "classic-ps";
     if (profile == DEVICE_PROFILE_XBOX) return "xbox";
     if (profile == DEVICE_PROFILE_Q36) return "q36-hid";
     return "hid";
@@ -807,10 +770,7 @@ static const char *profile_text(device_profile_t profile)
 static int parse_profile_text(const char *text, device_profile_t *profile)
 {
     if (!text || !text[0] || !profile) return 0;
-    if (text_equal(text, "classic-hid")) *profile = DEVICE_PROFILE_CLASSIC_HID;
-    else if (text_equal(text, "classic-xbox")) *profile = DEVICE_PROFILE_CLASSIC_XBOX;
-    else if (text_equal(text, "classic-ps")) *profile = DEVICE_PROFILE_CLASSIC_PS;
-    else if (text_equal(text, "xbox")) *profile = DEVICE_PROFILE_XBOX;
+    if (text_equal(text, "xbox")) *profile = DEVICE_PROFILE_XBOX;
     else if (text_equal(text, "q36") || text_equal(text, "q36-hid")) *profile = DEVICE_PROFILE_Q36;
     else if (text_equal(text, "hid")) *profile = DEVICE_PROFILE_HID;
     else return 0;
@@ -846,7 +806,6 @@ static const char *command_text(worker_command_t command)
     switch (command) {
     case WORKER_COMMAND_START: return "start";
     case WORKER_COMMAND_SCAN: return "scan";
-    case WORKER_COMMAND_SCAN_CLASSIC: return "scan_classic";
     case WORKER_COMMAND_RESCAN: return "rescan";
     case WORKER_COMMAND_CONNECT: return "connect";
     case WORKER_COMMAND_DISCONNECT: return "disconnect";
@@ -2975,18 +2934,11 @@ static void poll_notification_reconnect(hidpad_instance_t *inst)
     }
 }
 
-static int start_ble(hidpad_instance_t *inst, int manual);
-#include "classic_pad.inc"
-
 static void driver_poll(hidpad_instance_t *inst)
 {
     uint32_t i;
     module_ble_event_t *event;
     if (!inst || !inst->started) return;
-    if (inst->cold->classic.active) {
-        classic_poll(inst);
-        return;
-    }
     /* Apply policy on the BLE worker, under its mutex. A current connection
      * (including a manual connection in progress) is never interrupted. */
     if (inst->auto_connect_dirty) {
@@ -3093,14 +3045,10 @@ static void execute_worker_command(hidpad_instance_t *inst, worker_command_t com
     if (!inst || command == WORKER_COMMAND_NONE) return;
     if (command == WORKER_COMMAND_START) {
         err = driver_start(inst);
-        finish_command(inst, err == MODULE_OK ? NULL : "Bluetooth transport busy");
+        finish_command(inst, err == MODULE_OK ? NULL : "BLE transport busy");
         return;
     }
     if (!inst->started) { worker_command_failed(inst, "hidpad is not started"); return; }
-    if (command == WORKER_COMMAND_SCAN_CLASSIC || inst->cold->classic.active) {
-        classic_command(inst, command);
-        return;
-    }
     switch (command) {
     case WORKER_COMMAND_RESCAN:
         if (link_initializing(inst) || inst->scan_active || !inst->auto_connect) {
@@ -3183,12 +3131,7 @@ static int32_t prepare_command(hidpad_instance_t *inst, worker_command_t command
                                const char *address)
 {
     uint8_t i;
-    if (inst->cold->command_status == 1) {
-        int classic = inst->cold->classic.active;
-        int selecting = classic && inst->scan_active && command == WORKER_COMMAND_CONNECT &&
-                        inst->cold->command_kind == WORKER_COMMAND_SCAN_CLASSIC;
-        if (!selecting && !(classic && command == WORKER_COMMAND_DISCONNECT)) return MODULE_ERR_BUSY;
-    }
+    if (inst->cold->command_status == 1) return MODULE_ERR_BUSY;
     inst->cold->command_device_valid = 0;
     if (command == WORKER_COMMAND_CONNECT) {
         for (i = 0; i < inst->scan_result_count; ++i) {
@@ -3215,7 +3158,6 @@ static uint32_t worker_wait_ms(const hidpad_instance_t *inst)
 {
     int32_t remaining;
     if (inst->scan_active) return 20;
-    if (inst->cold->classic.active && inst->state.connecting) return 10;
     if (inst->state.connected) return inst->phase == PHASE_READY ? 10 : 50;
     if (inst->state.connecting || inst->cold->command_status == 1) return 50;
     if (inst->phase == PHASE_WAIT_RESCAN) {
@@ -3323,20 +3265,6 @@ static void stop_worker(hidpad_instance_t *inst)
 
 static int driver_start(hidpad_instance_t *inst)
 {
-    if (inst && !inst->started && inst->auto_connect && classic_preferred(inst) &&
-        classic_available(inst) && classic_open(inst) == MODULE_OK) {
-        /* The firmware's Wi-Fi service starts concurrently with saved devices. */
-        const uint32_t uptime = now_ms(inst);
-        inst->auto_connect_dirty = 0;
-        inst->manual_scan = 0;
-        schedule_rescan(inst, uptime < 10000u ? 10000u - uptime : 0);
-        return MODULE_OK;
-    }
-    return start_ble(inst, 0);
-}
-
-static int start_ble(hidpad_instance_t *inst, int manual)
-{
     module_ble_config_t *config;
     int32_t err;
     if (!inst) return MODULE_ERR_INVALID_ARG;
@@ -3364,7 +3292,7 @@ static int start_ble(hidpad_instance_t *inst, int manual)
         return err;
     }
     inst->started = 1;
-    inst->manual_scan = manual != 0;
+    inst->manual_scan = 0;
     inst->auto_connect_dirty = 0;
     inst->conn_handle = 0xffff;
     inst->state_dirty = 1;
@@ -3396,7 +3324,7 @@ static int start_ble(hidpad_instance_t *inst, int manual)
     reset_gatt(inst);
     /* Always rediscover before connecting. This keeps GATT initialization in
      * the same, reliable order for controllers such as Q34/Q36. */
-    if (!start_scan(inst) && manual) return MODULE_ERR_FAILED;
+    start_scan(inst);
     return MODULE_OK;
 }
 
@@ -3406,20 +3334,16 @@ static void driver_stop(hidpad_instance_t *inst)
     inst->worker_command = WORKER_COMMAND_NONE;
     finish_command(inst, "service stopped");
     if (!inst->started) return;
-    if (inst->cold->classic.active) {
-        classic_release(inst);
-        inst->cold->classic.active = 0;
-    } else {
-        if (inst->scan_active) inst->host->ble.gap_scan_stop(inst->session);
-        if (inst->state.connected && inst->conn_handle != 0xffff)
-            inst->host->ble.gap_disconnect(inst->session, inst->conn_handle);
-        inst->host->ble.close(inst->session);
+    if (inst->scan_active) inst->host->ble.gap_scan_stop(inst->session);
+    if (inst->state.connected && inst->conn_handle != 0xffff) {
+        inst->host->ble.gap_disconnect(inst->session, inst->conn_handle);
     }
+    inst->host->ble.close(inst->session);
     inst->session = 0;
     inst->started = 0;
     inst->scan_active = 0;
     inst->state.connected = 0;
-    inst->state.connecting = inst->state.encrypted = 0;
+    inst->state.connecting = 0;
     inst->phase = PHASE_STOPPED;
     clear_controls(inst);
     mark_status_dirty(inst);
@@ -3479,8 +3403,6 @@ static void fill_state(lua_State *L, hidpad_instance_t *inst, int table_index)
 {
     const hidpad_host_api_t *host = inst->host;
     fill_input_state(L, inst, table_index);
-    set_boolean_at(L, host, table_index, "classic_supported", classic_available(inst));
-    set_string_at(L, host, table_index, "transport", inst->cold->classic.active ? "classic" : "ble");
     set_boolean_at(L, host, table_index, "started", inst->started);
     set_boolean_at(L, host, table_index, "ready", inst->state.connected && inst->phase == PHASE_READY);
     set_boolean_at(L, host, table_index, "scanning", inst->scan_active);
@@ -3513,47 +3435,6 @@ static void fill_diagnostics(lua_State *L, hidpad_instance_t *inst, int table_in
 {
     const hidpad_host_api_t *host = inst->host;
     char report_hex[HIDPAD_REPORT_CACHE_SIZE * 2u + 1u];
-    if (inst->cold->classic.active) {
-        classic_pad_t *bt = &inst->cold->classic;
-        classic_stats(inst);
-        set_integer_at(L, host, table_index, "bt_irq", bt->last_irq);
-        set_integer_at(L, host, table_index, "bt_status", bt->last_status);
-        set_integer_at(L, host, table_index, "bt_reason", bt->last_reason);
-        set_integer_at(L, host, table_index, "hid_control_cid", bt->control);
-        set_integer_at(L, host, table_index, "hid_interrupt_cid", bt->interrupt);
-        set_integer_at(L, host, table_index, "missed_slots", bt->stats.missed_slots);
-        set_integer_at(L, host, table_index, "wake_late_us", bt->stats.wake_late_us);
-        set_integer_at(L, host, table_index, "valid_fhs", bt->stats.valid_fhs);
-        set_integer_at(L, host, table_index, "inquiry_pairs", bt->stats.inquiry_pairs);
-        set_integer_at(L, host, table_index, "bt_rx", bt->stats.rx_packets);
-        set_integer_at(L, host, table_index, "bt_tx", bt->stats.tx_packets);
-        set_integer_at(L, host, table_index, "bt_crc_errors", bt->stats.crc_errors);
-        set_integer_at(L, host, table_index, "bt_overflows", bt->stats.queue_overflows);
-        set_integer_at(L, host, table_index, "bt_retries", bt->stats.retransmissions);
-        set_integer_at(L, host, table_index, "bt_acl_interval_us", bt->stats.acl_interval_us);
-        set_integer_at(L, host, table_index, "bt_rx_bytes", bt->stats.rx_bytes);
-        set_integer_at(L, host, table_index, "bt_tx_bytes", bt->stats.tx_bytes);
-        set_integer_at(L, host, table_index, "bt_wifi_drops", bt->stats.wifi_drops);
-        set_integer_at(L, host, table_index, "bt_radio_resets", bt->stats.radio_resets);
-        set_integer_at(L, host, table_index, "bt_max_hold_us", bt->stats.max_radio_hold_us);
-        if (bt->stats.size >= sizeof(bt->stats)) {
-            const module_bt_link_diag_t *d = &bt->stats.last_link;
-            set_integer_at(L, host, table_index, "bt_event_state", d->event_state);
-            set_integer_at(L, host, table_index, "bt_rx_stalls", d->rx_stalls);
-            set_integer_at(L, host, table_index, "bt_rx_age_us", d->rx_age_us);
-            set_integer_at(L, host, table_index, "bt_rearmed", d->rearmed);
-            set_integer_at(L, host, table_index, "bt_lmp_rx", d->lmp_rx);
-            set_integer_at(L, host, table_index, "bt_lmp_ack", d->lmp_ack);
-            set_integer_at(L, host, table_index, "bt_lmp_pending", d->lmp_pending);
-            set_integer_at(L, host, table_index, "bt_attempts", d->attempts);
-            set_integer_at(L, host, table_index, "bt_full_tx", d->full_tx);
-            set_integer_at(L, host, table_index, "bt_full_aborts", d->full_aborts);
-            set_integer_at(L, host, table_index, "bt_link_stage", d->link_stage);
-            set_integer_at(L, host, table_index, "bt_security_stage", d->security_stage);
-            set_integer_at(L, host, table_index, "bt_security_error", d->security_error);
-            set_integer_at(L, host, table_index, "bt_no_response", d->no_response);
-        }
-    }
     bytes_to_hex(report_hex, sizeof(report_hex), inst->cold->last_report,
                  inst->cold->last_report_len < HIDPAD_REPORT_CACHE_SIZE ? inst->cold->last_report_len : HIDPAD_REPORT_CACHE_SIZE);
     set_integer_at(L, host, table_index, "last_report_handle", inst->cold->last_report_handle);
@@ -3823,12 +3704,7 @@ static int submit_command(lua_State *L, worker_command_t command, const char *ad
 }
 
 static int l_rescan(lua_State *L) { return submit_command(L, WORKER_COMMAND_RESCAN, NULL); }
-static int l_scan(lua_State *L)
-{
-    int classic = s_host.lua.gettop(L) >= 1 && s_host.lua.isstring(L, 1) &&
-                  text_equal(s_host.lua.tostring(L, 1), "classic");
-    return submit_command(L, classic ? WORKER_COMMAND_SCAN_CLASSIC : WORKER_COMMAND_SCAN, NULL);
-}
+static int l_scan(lua_State *L) { return submit_command(L, WORKER_COMMAND_SCAN, NULL); }
 
 static int l_diagnostics(lua_State *L)
 {
@@ -3877,8 +3753,6 @@ static int l_scan_device(lua_State *L)
     set_string_field(L, &s_host, "profile", profile_text((device_profile_t)device->profile));
     set_integer_field(L, &s_host, "rssi", device->rssi);
     set_integer_field(L, &s_host, "addr_type", device->addr_type);
-    if (inst->cold->classic.active)
-        set_integer_field(L, &s_host, "class_of_device", inst->cold->classic.device_class[requested-1]);
     if (runtime_event_mode_supported(inst)) instance_unlock(inst);
     return 1;
 }

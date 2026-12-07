@@ -27,7 +27,6 @@ return {state=state_snapshot, input=input_snapshot, command=handle_command,
 driver = runtime.execute("""
 return {set_preferred=function() return true end,
  set_auto_connect=function(value) policy=value; return true end,
- scan=function(mode) scan_mode=mode; return true,16 end,
  connect=function() return true,17 end, forget=function() return true,18 end,
  poll=function(target)
    for key,value in pairs(next_state) do target[key]=value end
@@ -46,15 +45,6 @@ files["/sd/settings.json"] = '{"locale":"zh_Hant"}'
 assert api.language() == "zh-TW"
 files["/sd/settings.json"] = "invalid"
 assert api.language() == "en"
-
-# A Classic request must never silently turn into a BLE scan on an older module.
-assert not api.command("scan_devices", lua_value({"transport": "classic"}))[0]
-runtime.globals().next_state = lua_value({"classic_supported": True, "transport": "ble"})
-api.poll()
-assert api.command("scan_devices", lua_value({"transport": "classic"})) == (True, 16)
-assert runtime.globals().scan_mode == "classic"
-assert api.command("scan_devices", "") == (True, 16)
-assert runtime.globals().scan_mode is None
 
 # Connect accepted is not yet a successful connection and must not save a target.
 accepted, token = api.command("connect_device", lua_value({"address": "01:02:03:04:05:06"}))
