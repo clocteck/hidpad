@@ -50,8 +50,39 @@ static void device(void)
     copy_text(test_cold.scan_results[0].name,40,"Xbox Controller",15);
 }
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
+static int xbox_second_input(void)
+{
+    module_ble_event_t e = {0};
+    setup(); ready();
+    test_inst.profile = DEVICE_PROFILE_XBOX;
+    test_inst.report_count = 2;
+    for (int i = 0; i < 2; ++i) {
+        report_characteristic_t *r = &test_inst.reports[i];
+        r->value_handle = 39 + 4 * i;
+        r->cccd_handle = r->value_handle + 1;
+        r->report_type = 1;
+        r->report_id = i;
+        r->properties = 0x1a;
+        CHECK(report_is_subscription_candidate(r));
+    }
+    e.irq = MODULE_BLE_IRQ_GATTC_NOTIFY;
+    e.value_handle = 43;
+    e.data_len = 16;
+    e.data[13] = 1;
+    handle_event(&test_inst, &e);
+    CHECK(test_inst.reports[1].notify_count == 1);
+    CHECK(test_inst.state.buttons & BTN_A);
+    e.data[13] = 0;
+    handle_event(&test_inst, &e);
+    CHECK(!(test_inst.state.buttons & BTN_A));
+    test_inst.reports[1].report_type = 2;
+    CHECK(!report_is_subscription_candidate(&test_inst.reports[1]));
+    return 0;
+}
 int run_tests(void)
 {
+    int xbox_result = xbox_second_input();
+    if (xbox_result) return xbox_result;
     module_ble_event_t e;
     zero_bytes(&e,sizeof(e)); e.irq=MODULE_BLE_IRQ_SCAN_DONE;
     /* A missing saved address must not block any supported-name fallback. */

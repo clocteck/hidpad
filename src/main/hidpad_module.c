@@ -360,6 +360,7 @@ typedef struct hidpad_cold_state_t {
     module_ble_scan_config_t scan_work;
     advertisement_t advertisement_work;
     uint8_t report_map_work[HIDPAD_REPORT_MAP_MAX_SIZE];
+    hidpad_report_parser_t parser;
     vendor_service_candidate_t vendor_services[HIDPAD_MAX_VENDOR_SERVICES];
     char preferred_address[18];
     char preferred_name[40];
@@ -418,7 +419,6 @@ typedef struct hidpad_instance_t {
     uint8_t report_map_valid;
     uint8_t report_map_overflow;
     uint16_t report_map_len;
-    uint16_t controls_report_handle;
     uint16_t vendor_start;
     uint16_t vendor_end;
     uint16_t vendor_write_handle;
@@ -446,7 +446,6 @@ typedef struct hidpad_instance_t {
     vendor_channel_t vendor_channels[HIDPAD_MAX_VENDOR_CHANNELS];
     pending_read_t pending_read;
     uint8_t pending_report_index;
-    hidpad_report_parser_t parser;
     uint32_t game_buttons;
     uint32_t consumer_buttons;
     driver_state_t state;
@@ -930,7 +929,6 @@ static void reset_gatt(hidpad_instance_t *inst)
     inst->report_map_valid = 0;
     inst->report_map_overflow = 0;
     inst->report_map_len = 0;
-    inst->controls_report_handle = 0;
     inst->vendor_start = 0;
     inst->vendor_end = 0;
     inst->vendor_write_handle = 0;
@@ -962,7 +960,7 @@ static void reset_gatt(hidpad_instance_t *inst)
     zero_bytes(inst->cold->vendor_services, sizeof(inst->cold->vendor_services));
     inst->pending_read = PENDING_READ_NONE;
     inst->pending_report_index = 0;
-    hidpad_parser_clear(&inst->parser);
+    hidpad_parser_clear(&inst->cold->parser);
 }
 
 static report_characteristic_t *find_report(hidpad_instance_t *inst, uint16_t value_handle)
@@ -1185,7 +1183,7 @@ static int decode_hid(hidpad_instance_t *inst, report_characteristic_t *report,
         remember_report(report, data, len, 1);
         return 1;
     }
-    if (inst->profile == DEVICE_PROFILE_Q36 && inst->parser.field_count == 0 &&
+    if (inst->profile == DEVICE_PROFILE_Q36 && inst->cold->parser.field_count == 0 &&
         hidpad_q36_decode_android(report_id, data, len, decoded)) {
         apply_decoded(inst, report, decoded);
         remember_report(report, data, len, 1);
@@ -1198,8 +1196,8 @@ static int decode_hid(hidpad_instance_t *inst, report_characteristic_t *report,
     profile = (inst->profile == DEVICE_PROFILE_Q36 ||
                is_btp_mapping_mode_name(inst->state.name)) ?
               HIDPAD_PROFILE_Q36 : HIDPAD_PROFILE_GENERIC;
-    if (inst->profile == DEVICE_PROFILE_Q36 && !inst->parser.has_report_id) report_id = 0;
-    decoded_ok = hidpad_parser_decode(&inst->parser, report_id, data, len, profile, decoded);
+    if (inst->profile == DEVICE_PROFILE_Q36 && !inst->cold->parser.has_report_id) report_id = 0;
+    decoded_ok = hidpad_parser_decode(&inst->cold->parser, report_id, data, len, profile, decoded);
     if (!decoded_ok) {
         inst->state.report_id = report_id;
         remember_report(report, data, len, 0);
@@ -1494,16 +1492,11 @@ static void fail_hid_initialization(hidpad_instance_t *inst, const char *error)
     inst->host->ble.gap_disconnect(inst->session, inst->conn_handle);
 }
 
-static int report_is_subscription_candidate(const hidpad_instance_t *inst,
-                                            const report_characteristic_t *report)
+static int report_is_subscription_candidate(const report_characteristic_t *report)
 {
-    if (!inst || !report || !report->cccd_handle) return 0;
-    if (inst->profile == DEVICE_PROFILE_XBOX) {
-        return report->value_handle == inst->controls_report_handle;
-    }
-    /* Match Android HOGP: enable every characteristic identified as an Input
-     * Report. Some controllers expose a normally silent secondary report but
-     * still expect the host to configure all input CCCDs. */
+    if (!report || !report->cccd_handle) return 0;
+    /* Input order is device-specific. GameSir in Xbox mode exposes a
+     * silent ID 0 before ID 1. Subscribe to all HOGP input reports. */
     return (report->report_type == 0 || report->report_type == 1) &&
            (report->properties &
             (MODULE_BLE_CHAR_PROP_NOTIFY | MODULE_BLE_CHAR_PROP_INDICATE)) != 0;
@@ -1702,7 +1695,7 @@ static void subscribe_next(hidpad_instance_t *inst)
         report_characteristic_t *report = &inst->reports[inst->subscribe_index];
         uint8_t value[2] = {1, 0};
         int32_t err;
-        if (!report_is_subscription_candidate(inst, report)) {
+        if (!report_is_subscription_candidate(report)) {
             inst->subscribe_index++;
             continue;
         }
@@ -1718,23 +1711,9 @@ static void subscribe_next(hidpad_instance_t *inst)
 
 static void begin_subscribe(hidpad_instance_t *inst)
 {
-    uint8_t i;
     inst->phase = PHASE_SUBSCRIBE;
     inst->subscribe_index = 0;
     inst->subscribed_count = 0;
-    inst->controls_report_handle = 0;
-    if (inst->profile == DEVICE_PROFILE_XBOX) {
-        /* The old LiteXboxController selected only the first 0x2A4D
-         * characteristic that can notify. */
-        for (i = 0; i < inst->report_count; ++i) {
-            report_characteristic_t *report = &inst->reports[i];
-            if (report->cccd_handle &&
-                (report->properties & MODULE_BLE_CHAR_PROP_NOTIFY) != 0) {
-                inst->controls_report_handle = report->value_handle;
-                break;
-            }
-        }
-    }
     subscribe_next(inst);
 }
 
@@ -2522,7 +2501,7 @@ static void handle_event(hidpad_instance_t *inst, const module_ble_event_t *even
             }
             inst->report_map_valid =
                 (!inst->report_map_overflow &&
-                 hidpad_parser_parse(&inst->parser, inst->cold->report_map_work,
+                 hidpad_parser_parse(&inst->cold->parser, inst->cold->report_map_work,
                                      inst->report_map_len)) ? 1 : 0;
             /* ShanWan Q34/Q36 Android mode exposes a keyboard-like map with no
              * gamepad fields understood by the generic parser. Its fixed
@@ -2637,8 +2616,7 @@ static void handle_event(hidpad_instance_t *inst, const module_ble_event_t *even
         }
         }
         report = find_report(inst, event->value_handle);
-        if (report && (inst->profile != DEVICE_PROFILE_XBOX ||
-                       report->value_handle == inst->controls_report_handle)) {
+        if (report) {
             inst->input_notify_count++;
             report->notify_count++;
             inst->notification_reconnect_count = 0;
