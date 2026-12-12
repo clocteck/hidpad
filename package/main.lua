@@ -1,6 +1,6 @@
 -- [HoloCubic platform](https://clocteck.com/pages/holocubic) | [ClocTeck website](https://clocteck.com/)
 local APP = {
-  VERSION = "1.2.1",
+  VERSION = "1.3.7",
   APP_DIR = "/sd/apps/hidpad",
   MODULE_PATH = "/sd/apps/hidpad/modules/hidpad.so",
   CONFIG_PATH = "/sd/apps/hidpad/config.json",
@@ -64,6 +64,7 @@ local function default_config()
     version = 2,
     enabled = true,
     auto_connect = true,
+    classic_interval_ms = 20, -- Read-only. The S3 driver opens Classic in low-power mode.
     preferred_address = "",
     preferred_addr_type = 0,
     preferred_profile = "",
@@ -635,7 +636,7 @@ local function scan_devices()
   end
   local ok, count = pcall(S.driver.scan_count)
   if not ok then return devices, tostring(count) end
-  count = math.min(tonumber(count) or 0, 16)
+  count = tonumber(count) or 0
   for index = 1, count do
     local item_ok, item = pcall(S.driver.scan_device, index)
     if item_ok and type(item) == "table" then devices[#devices + 1] = item end
@@ -703,13 +704,16 @@ local function handle_command(topic, payload)
       if not S.raw.classic_supported then return false, "Classic Bluetooth unavailable" end
       return driver_call("scan", "classic")
     end
+    if doc.transport == "both" and S.raw.classic_supported then
+      return driver_call("scan", "both")
+    end
     return driver_call("scan")
   end
   if topic == "connect_device" then
     local address = type(doc.address) == "string" and doc.address or ""
     if address == "" then return false, "请选择要连接的手柄" end
     -- Persist the successful device from its ready event, not queue acceptance.
-    return driver_call("connect", address)
+    return driver_call("connect", address, doc.transport)
   end
   if topic == "disconnect" then return driver_call("disconnect") end
   if topic == "pair" then return driver_call("pair") end
@@ -731,14 +735,15 @@ local function handle_command(topic, payload)
   end
   if topic == "restore_defaults" then
     local previous = copy_table(S.config)
-    local applied, apply_err = set_auto_connect(true)
+    local defaults = default_config()
+    local applied, apply_err = set_auto_connect(defaults.auto_connect)
     if not applied then return false, apply_err end
-    S.config = default_config()
+    S.config = defaults
     S.config.enabled = S.enabled
     local saved, save_err = save_config()
     if not saved then
-      S.config = previous
       set_auto_connect(previous.auto_connect)
+      S.config = previous
       return false, save_err
     end
     rebuild_mapping_bits()
@@ -758,6 +763,9 @@ local function handle_command(topic, payload)
     if doc.auto_connect ~= nil and type(doc.auto_connect) ~= "boolean" then
       return false, "auto_connect must be a boolean"
     end
+    if doc.classic_interval_ms ~= nil then
+      return false, "classic_interval_ms is fixed at 20 ms"
+    end
     local previous = copy_table(S.config)
     if doc.auto_connect ~= nil then
       local applied, apply_err = set_auto_connect(doc.auto_connect)
@@ -767,9 +775,9 @@ local function handle_command(topic, payload)
     S.config.enabled = S.enabled
     local saved, save_err = save_config()
     if not saved then
+      set_auto_connect(previous.auto_connect)
       S.config = previous
       rebuild_mapping_bits()
-      if doc.auto_connect ~= nil then set_auto_connect(previous.auto_connect) end
       return false, save_err
     end
     publish(S.raw)
@@ -888,6 +896,19 @@ local function sync_driver_state()
   end
 end
 
+local function start_transport()
+  local major, minor
+  if sys and type(sys.version) == "function" then
+    local ok, version = pcall(sys.version)
+    if ok and type(version) == "string" then
+      major, minor = version:match("^v?(%d+)%.(%d+)")
+    end
+  end
+  major, minor = tonumber(major), tonumber(minor)
+  local classic = major and (major > 1 or (major == 1 and minor >= 220))
+  return driver_call("start", 3000, classic and 1 or 0)
+end
+
 local function start_driver()
   if not S.driver then
     local ok, module_or_err = pcall(require, APP.MODULE_PATH)
@@ -916,7 +937,7 @@ local function start_driver()
     sync_driver_state()
     return true, nil
   end
-  local started, err = driver_call("start", 8000)
+  local started, err = start_transport()
   if not started then
     S.driver_error = "驱动启动失败: " .. tostring(err)
     S.last_error = S.driver_error
@@ -940,7 +961,7 @@ set_polling = function(enabled)
     return true
   end
   if enabled then
-    local interval = S.raw.connected and APP.POLL_READY_MS
+    local interval = S.raw.connected and (S.raw.transport == "classic" and S.config.classic_interval_ms or APP.POLL_READY_MS)
       or S.raw.scanning and APP.POLL_SCAN_MS
       or S.raw.connecting and 50 or APP.POLL_IDLE_MS
     if APP.poll_ms ~= interval then
@@ -962,7 +983,7 @@ set_driver_enabled = function(enable)
     local applied, apply_err = set_auto_connect(S.config.auto_connect)
     if not applied then return false, apply_err end
     S.enabled = true
-    local started, err = driver_call("start", 8000)
+    local started, err = start_transport()
     command_id = started and err or nil
     if not started then
       S.enabled = false

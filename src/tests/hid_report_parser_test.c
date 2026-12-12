@@ -187,7 +187,7 @@ static int test_gamepad_fields_after_first_att_chunk(void)
     return ok;
 }
 
-static int test_btp_kp20d_standard_report(void)
+static int test_standard_gamepad_with_simulation_triggers(void)
 {
     static const uint8_t report_map[] = {
         0x05,0x01,0x09,0x05,0xa1,0x01,0x85,0x03,0x75,0x01,0x95,0x08,0x81,0x01,
@@ -203,7 +203,7 @@ static int test_btp_kp20d_standard_report(void)
     static const uint8_t payload[] = {
         0x00, 0x0f, 0x01, 0x00, 0x80, 0x80, 0x80, 0x80, 0xff, 0x40
     };
-    static const uint8_t labeled_buttons[] = {
+    static const uint8_t q36_buttons[] = {
         0x00, 0x0f, 0xd8, 0x0c, 0x80, 0x80, 0x80, 0x80, 0x00, 0x00
     };
     hidpad_report_parser_t parser;
@@ -211,25 +211,25 @@ static int test_btp_kp20d_standard_report(void)
     int ok = 1;
 
     ok &= expect(hidpad_parser_parse(&parser, report_map, sizeof(report_map)),
-                 "BTP-KP20D 116-byte standard Game Pad map parses");
+                 "standard Game Pad map with Simulation Controls parses");
     ok &= expect(hidpad_parser_decode(&parser, 3, payload, sizeof(payload),
-                                      HIDPAD_PROFILE_Q36, &decoded),
-                 "BTP-KP20D Report Reference payload decodes without embedded ID");
+                                      HIDPAD_PROFILE_GENERIC, &decoded),
+                 "Report Reference payload decodes without embedded ID");
     ok &= expect((decoded.buttons & BTN_A) != 0,
-                 "BTP-KP20D standard Button 1 maps to A");
+                 "standard Button 1 maps to A");
     ok &= expect(decoded.lx == 128 && decoded.ly == -128 &&
                  decoded.rx == 128 && decoded.ry == -128,
-                 "BTP-KP20D four standard axes are centered");
+                 "four standard axes are centered");
     ok &= expect(decoded.lt == 65535 && decoded.rt == 16448,
                  "Simulation Brake/Accelerator map to LT/RT");
-    ok &= expect(hidpad_parser_decode(&parser, 3, labeled_buttons,
-                                      sizeof(labeled_buttons),
+    ok &= expect(hidpad_parser_decode(&parser, 3, q36_buttons,
+                                      sizeof(q36_buttons),
                                       HIDPAD_PROFILE_Q36, &decoded),
-                 "BTP-KP20D labeled buttons decode with Q36-style usages");
+                 "Q36 buttons decode with the Q36 profile");
     ok &= expect((decoded.buttons & (BTN_X | BTN_Y | BTN_LB | BTN_RB |
                                      BTN_VIEW | BTN_MENU)) ==
                  (BTN_X | BTN_Y | BTN_LB | BTN_RB | BTN_VIEW | BTN_MENU),
-                 "BTP-KP20D Usage 4/5/7/8/11/12 maps to its physical labels");
+                 "Q36 usages 4/5/7/8/11/12 map to X/Y/LB/RB/View/Menu");
     return ok;
 }
 
@@ -265,7 +265,7 @@ int main(void)
     ok &= test_digitizer_axes_are_not_gamepad_sticks();
     ok &= test_explicit_report_reference_with_optional_embedded_id();
     ok &= test_gamepad_fields_after_first_att_chunk();
-    ok &= test_btp_kp20d_standard_report();
+    ok &= test_standard_gamepad_with_simulation_triggers();
     ok &= test_independent_dpad_usages();
     if (!ok) return 1;
     puts("hid_report_parser tests passed");

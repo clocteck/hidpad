@@ -1,15 +1,25 @@
-# HID Pad Service 1.2.1 / Module 1.2.1
+# HID Pad Service 1.3.7 / Module 1.3.7
 
 ## 本次更新
 
-- 1.2.1 使用主固件可选 C Host 接口。向 /hidpad/api/command 发送 {"topic":"scan_devices","payload":{"transport":"classic"}}，再用 connect_device 选择扫描到的地址。省略 transport 则扫描 BLE。
-- classic_pad.inc 在原 worker 内完成扫描、ACL、加密配对、HID Control 和 Interrupt 建链，可解析 PS4 的 0x01 和 0x11 报告，以及带 HIDP 头和 ID 的 17 或 18 字节 Xbox 0x01 报告。Xbox 0x02 仅更新主键。具体型号的配对及输入仍需实测。
+- 1.3.7 自动连接优先级为上次就绪的可自动连接手柄、其他符合条件的 BLE 手柄、新发现的经典 Xbox。经典蓝牙只自动连接 Xbox。保存过的 PS4、PS5 仍须手动连接，手动扫描不触发自动选择。
+- 自动搜索每轮 BLE 被动扫描 2 秒，非阻塞等待 500 ms，再搜索经典蓝牙 3 秒。取名完成后统一选择。断开后按 3、9、15 秒等待，随后约每 30 秒启动一轮，取名耗时包含在周期内。
+
+- 经典蓝牙固定使用 20 ms 低功耗档。`classic_interval_ms` 是只读值，加载时忽略旧配置的同名字段，`set_config` 拒绝写入。`/hidpad/api/diagnostics` 的 `bt_acl_interval_us` 显示实际间隔，`bt_input_reports` 统计可解码的输入报告。
+
+- 服务通过 `sys.version()` 读取固件版本。只有 1.220 及以上版本才在首次启动时解析可选经典蓝牙接口。版本未知、过低或接口缺失时使用 BLE。
+- 网页的 scan_devices 命令指定 transport 为 both，设备主动搜索两轮。每轮 BLE 3 秒，协议间隔 200 ms，经典蓝牙 4 秒，查名后继续。合并两轮的列表，以协议和地址区分设备。支持独立取名时，第二轮跳过已取得名称的设备。没有经典接口的固件只扫描 BLE。
+- `GET /hidpad/api/devices` 提供当前轮次的累计列表，最多 16 个 BLE 和 6 个经典蓝牙条目。网页每 400 ms 增量更新，显示地址末四位。`connect_device` 传入完整 `address` 和 `transport`，可中途选择或通过 `disconnect` 停止扫描。
+- `classic_pad.inc` 负责扫描、ACL、加密配对、HID Control 和 Interrupt 建链。`classic_reports.inc` 解析 PS4 / PS5 共用的短报告 `0x01`、PS4 扩展报告 `0x11`、PS5 扩展报告 `0x31`，以及含 HIDP 头的 17 / 18 字节 Xbox `0x01` 和独立 Home `0x02`。Xbox 4.8 的 AC Back 映射到 View。只用短报告的两种 PS 手柄可能显示同一个通用名称。协议可解析，真机兼容性待验证。
+- 协议参考 [Bluepad32 Xbox](https://github.com/ricardoquesada/bluepad32/blob/main/src/components/bluepad32/parser/uni_hid_parser_xboxone.c)、[SDL DualSense](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_ps5.c) 和 [Linux hid-playstation](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c)。模块仍使用固件的 BLE 与经典蓝牙 Host。
 - 经典蓝牙要求固件支持加密及 `MODULE_BT_CAP_RAM_BONDS`。主固件只在 PSRAM 中缓存最多 8 条密钥，重启清空。首选地址用于寻呼，地址变化时需要重新扫描。
-- 经典蓝牙首选手柄在开机 10 秒后开始自动寻呼，每次最长 5.2 秒，连续失败后按 5、10、20 秒退避。手动选中手柄后仍保留最长 20 秒的寻呼时间。加密且收到可解码报告才置 ready。未知格式可通过 /hidpad/api/diagnostics 查看报告前缀、通道和时隙统计。交互式 PIN 和数字确认暂不支持。
+- 开机 10 秒内后台只搜 BLE，给 Wi-Fi 留出启动时间。普通双扫结束后从当轮结果选择。经典 Xbox 优先使用记住的地址或唯一同名项。没有优先项时，先选符合条件的 BLE 手柄，最后才尝试唯一的经典 Xbox。多个 Xbox 无法区分时请手动选择。显式 rescan 仍可按保存的 Xbox 地址尝试直连。
+- 连接时若名称仍是 BT 或 BT HID，收到首个有效输入后通过当前加密链路补查一次名称。查询失败不影响操控。
+- 对端完成加密并收到可解码报告后才置 ready，此时由 Lua 保存地址。未知格式可通过 `/hidpad/api/diagnostics` 查看报告前缀、通道和时隙统计。交互式 PIN 和数字确认暂不支持。
 - src/tests/classic_pad_test.c 包含原 BLE 状态机测试，再用模拟事件验证切换、配对、双通道和按键。编译测试时同时链接 hid_report_parser.c，并将主固件 src/dynmod 加到头文件路径。
 
 - 1.1.1 恢复自动连接回退：优先连接已保存地址；未发现该地址时，仍可自动连接
-  名称匹配 Xbox、Q34/Q36、BTP 或 Flydigi 的手柄。保存地址不再限制其他候选。
+  名称匹配 Xbox、Q34/Q36 或 Flydigi 的手柄。保存地址不再限制其他候选。
 - 1.1.1 暂时关闭 Q34/Q36 在 2.5 秒无输入通知后主动断线恢复的逻辑
   （`HIDPAD_ENABLE_NOTIFY_RECONNECT=0`）。真机观察到连接可保持，但全零扫描地址
   的根因和按键输入仍待进一步验证；此开关不影响意外掉线后的普通自动连接。
@@ -25,11 +35,8 @@
 - 报告十六进制及详细统计移至 `GET /hidpad/api/diagnostics`（或模块 `diagnostics()`），
   普通输入更新不再格式化或编码这些数据。重新连接成功会清除上次连接错误；SD
   配置写入错误单独保留。
-- 未连接且未扫描时 worker 最长等待 1000ms；命令通过信号量立即唤醒。输入就绪
-  的轮询间隔仍为 10ms，扫描为 20ms，连接初始化为 50ms。
-- S3 编译器测得实例热状态 4576 → 3600 字节，冷状态 1764 → 2024 字节。
-  热状态少 976 字节，冷状态在 PSRAM；6KB worker 栈不变。这是分配结构大小，
-  不代表设备启动后实际剩余堆大小。
+- 未连接且未扫描时 worker 最长等待 1000ms；命令通过信号量立即唤醒。经典蓝牙链路轮询、worker 等待和 Lua 读入间隔均为 20 ms。BLE 输入就绪后等待 10 ms，扫描为 20 ms。
+- 复用原有 6 KB worker 栈，扫描列表、经典蓝牙事件缓冲与 HID 解析器存放在 PSRAM。
 
 部署需同时更新 `main.lua`、`main.html`、`modules/hidpad.so` 及应用元数据；保留
 设备现有 `config.json`。本地预览运行 `node tools/preview-server.cjs`，仅提供模拟数据。
@@ -46,7 +53,7 @@
 GATT 发现、CCCD 订阅和输入报告解码；`main.lua` 负责校准、按键映射、Web/IPC
 管理，并把标准化状态发布到 `controller` source `ble-main`。
 
-当前包含 Xbox BLE、Q34/Q34U、Q36/ShanWan、标准 BLE HID、BTP BFM 和飞智
+当前包含 Xbox BLE、Q34/Q34U、Q36/ShanWan、标准 BLE HID 和飞智
 BLE HID/Android 智连模式的兼容链路。
 
 ## 基本原则
@@ -61,7 +68,7 @@ BLE HID/Android 智连模式的兼容链路。
 
 | 手柄 | 识别条件 | 连接和订阅 | 解码 |
 | --- | --- | --- | --- |
-| Xbox BLE | 名称包含 `Xbox`，或 Microsoft company/appearance | 发现 `0x1812`，只订阅第一个可 Notify 的 `0x2A4D` | Xbox 16 字节基础报告 |
+| Xbox BLE | 名称包含 `Xbox`，或 Microsoft company/appearance | 发现 `0x1812`，订阅所有可通知的输入特征 `0x2A4D` | Xbox 16 字节基础报告 |
 | Q34/Q34U | 名称包含 `Q34` 或 `ShanWan` | 订阅所有 Input Report CCCD，可 READ 轮询兜底 | Report Map 或 Q34U 10 字节报告 |
 | Q36 | 名称包含 `Q36` 或 `ShanWan` | 与 Q34 相同；1.1.1 暂停无输入主动重连 | Q36 Report Map 语义或 ShanWan 10 字节报告 |
 | 飞智 BLE HID/智连 | 名称包含 `Flydigi` | HOGP 后枚举非标准服务，订阅全部 Notify/Indicate，通过 NUS RX 初始化 | 智连 14/20 字节报告，并兼容飞智 V2 |
@@ -70,8 +77,7 @@ BLE HID/Android 智连模式的兼容链路。
 ## Xbox BLE
 
 Xbox 使用独立 `xbox` profile。完成连接和配对后，驱动发现 HID Service
-`0x1812`、Report `0x2A4D` 及其 CCCD，只选择第一个具有 Notify 属性的
-controls report，写入 `0x0001`。Xbox 不使用通用 HID 的 Input READ 轮询、
+`0x1812`、Report `0x2A4D` 及其 CCCD，订阅所有可通知的 Input Report，避免第一路静默时收不到按键。Xbox 不使用通用 HID 的 Input READ 轮询、
 Control Point 保活或 Q34/Q36 无通知重连。
 
 普通 Xbox BLE 主报告为 16 字节。Xbox Elite Wireless Controller Series 2 的前
@@ -139,7 +145,7 @@ bit 3。同时保留以 `5A A5 EF` 开头的飞智 V2 USB/接收器报告解码�
 其它飞智型号如果复用上述 NUS 握手和智连报告，可以直接兼容；如果服务 UUID、
 初始化命令或输入帧不同，则需要继续按型号添加协议适配。
 
-## 通用 BLE HID 和 BTP BFM
+## 通用 BLE HID
 
 通用 `hid` profile 在配对后交换 MTU，将 Protocol Mode `0x2A4E` 设为
 Report Protocol，再发现 Report Map `0x2A4B`、Input Report `0x2A4D`、
@@ -150,24 +156,11 @@ Report Map，通用解码支持方向帽、独立 D-pad、按键、双摇杆和�
 否则低频读取可读 Input Report 作为不主动通知设备的兜底。通用 HID 每个 CCCD
 只写一次，不会把“手柄静止”视为订阅失败。
 
-`BTP-KP20D ... BFM` 实际使用标准 Report ID `3` 的 10 字节通知，按键 Usage
-采用 Q34/Q36 语义：`1/2/4/5=A/B/X/Y`、`7/8=LB/RB`、
-`9/10=LT/RT`、`11/12=View/Menu`、`13=Home`。L3/R3 在该模式下不单独映射。
-它的 GATT Read 值是全零旧缓存，不能作为按键兜底，因此订阅成功后不轮询读取，
-也不强制覆盖连接参数。KP20D 还要求北通 BFM 的 `7310` 厂商会话：订阅
-`7311/7313`（与官方 App 一样，不依赖特征声明中的 Notify 位），向 `7312`
-先写入 `21 00 00` 打开会话，再依次写入 `15`、`55`，之后每秒写入
-`21 00 00`。连续约 3 秒收不到厂商应答时，先写 `11 00 20` 再恢复心跳。
-发现并订阅厂商特征后还会按官方流程读取一次 `7311`，用于启动其输入通道。
-缺少这条会话时，标准 HID 通知会在约 20 秒后停止，即使 BLE 链路仍显示在线。
-该流程仅对 BTP/BETOP 的 BFM 名称启用，不根据普通 HID 通知静默重订阅或主动断线；
-其它通用 HID 手柄仍只在就绪时写一次 HID Exit Suspend。
-
 ## 运行和接口
 
 1. `autostart_service=true` 由应用管理器常驻拉起 Service。
-2. Lua 从 `/sd/apps/hidpad/modules/hidpad.so` 加载驱动并调用 `start(8000)`。
-3. `.so` 扫描并连接首选设备，完成对应 profile 的 GATT 初始化。
+2. Lua 加载 /sd/apps/hidpad/modules/hidpad.so，调用 start(3000, allow_classic)。固件版本低于 1.220 或未知时仅加载 BLE 接口。
+3. `.so` 按首选设备的协议连接，完成 BLE GATT 初始化或经典蓝牙双通道建链。
 4. 原始报告解码后，Lua 应用校准和映射，再发布到 `ble-main`。
 5. RetroGo 通过 `controller.state("ble-main")` 或 `controller.on("ble-main", ...)` 获取输入。
 
@@ -186,9 +179,9 @@ IPC endpoint 为 `ble-controller`，支持 `status`、`enable`、`disable`、`re
 
 ## 任务和内存
 
-新固件提供 `runtime.event_post` 时，`.so` 创建绑定 CPU0、使用 6KB PSRAM 栈的
-`hidpad_worker`，由它串行处理 BLE 事件。热路径状态优先使用内部 RAM，扫描、
-Report Map 和发现缓冲位于冷状态/PSRAM。Lua 状态读取通过模块 mutex 与 worker 隔离。
+新固件提供 `runtime.event_post` 时，`.so` 创建绑定 CPU0、优先级为 6、使用 6KB PSRAM 栈的
+`hidpad_worker`，由它串行处理 BLE 和经典蓝牙事件。驱动状态、BLE 事件缓冲、扫描结果和 Report Map 均放在 PSRAM。
+Lua 状态读取通过模块 mutex 与 worker 隔离。
 
 驱动跳过完全重复的短报告，并将多 Report ID 的按键、Consumer Control、摇杆和扣机
 按有效字段合并。公开状态没有变化时，不会重复调用 `controller.publish`。
@@ -212,6 +205,6 @@ cmake --build E:\cubicsrc\APPS\hidpad_build --target so
 `/sd/apps/hidpad/`，不要把 `src/` 部署到设备。
 
 Parser 回归测试位于 `src/tests/hid_report_parser_test.c`，覆盖通用 Report Map、长
-Report Map、Digitizer 排除、BTP 报告和独立 D-pad Usage。
+Report Map、Digitizer 排除、通用扳机报告和独立 D-pad Usage。
 
 设备资料：[HoloCubic 平台介绍](https://clocteck.com/pages/holocubic) · [ClocTeck 官网](https://clocteck.com/)

@@ -1,6 +1,6 @@
 # HID Pad
 
-Version / 版本：**1.2.1**
+Version / 版本：**1.3.7**
 
 [中文](#中文) · [English](#english)
 
@@ -8,7 +8,17 @@ Version / 版本：**1.2.1**
 
 ## 中文
 
-1.2.1 可实验性解析经典蓝牙 PS4 和 Xbox 格式的输入，具体手柄仍需实测。手柄进入配对快闪后，选择“扫描经典蓝牙”，在列表里选中目标并连接。连接后按一下按键。只有两个 HID 通道都已建立且收到有效输入才会就绪。经典蓝牙连接会加密。手柄密钥缓存在小电视的内存中，重启小电视后可能需要重新配对。手柄地址变化时请重新扫描配对。切换回 BLE 前先断开当前手柄。需要提供原生经典蓝牙接口的 S3 固件，旧固件仍可使用 BLE。
+让手柄进入配对模式，点击「扫描」。支持经典蓝牙的 S3 固件 1.220 及以上版本会搜索 2 轮。每轮先主动扫描 BLE 3 秒，间隔 0.2 秒，再搜索经典蓝牙 4 秒，随后读取新设备名称。基础时间约 14.4 秒，取名另计。页面合并两轮结果，显示名称、协议和地址末四位。可随时点选或停止。其他固件仅扫描 BLE。
+
+1.3.5 将手柄事件任务的优先级从 2 提高到 6，便于在商店加载时及时处理输入。
+
+1.3.6 将经典蓝牙轮询固定为 20 ms，页面只显示间隔，旧配置不会覆盖它。
+
+1.3.7 后台按上次成功连接的手柄、其他符合条件的 BLE 手柄、新发现的经典 Xbox 的顺序尝试连接。经典蓝牙仅自动连接 Xbox。PS4、PS5 请手动选择。手动扫描始终由你选择，手动断开会暂停自动重连。
+
+后台每轮被动扫描 BLE 2 秒，间隔 0.5 秒，再搜索经典蓝牙 3 秒，取名结束后按优先级连接。意外断开后依次等待 3、9、15 秒，随后以每轮开始时间为准，约 30 秒一轮。若手柄只在主动扫描时返回名称，首次请手动选择。
+
+经典蓝牙支持 Xbox、PS4 和 PS5 的基础输入，具体型号仍需实测。连接后按一下按键。两个 HID 通道均已建立且收到有效报告后才会就绪。密钥缓存在内存中，重启或切换协议后可能需要重新配对。
 
 1.1.1：恢复首选手柄不在场时自动连接其他受支持手柄；暂时关闭 Q34/Q36 无输入
 通知时的主动断线恢复，全零扫描地址的根因仍在排查。
@@ -28,6 +38,7 @@ BLE / 经典蓝牙手柄 → hidpad.so → main.lua → controller / ble-main �
 | 文件 | 职责 |
 | --- | --- |
 | [hidpad_module.c](src/main/hidpad_module.c) | BLE 扫描、配对、GATT 发现、订阅、连接状态机和厂商协议 |
+| [classic_pad.inc](src/main/classic_pad.inc) / [classic_reports.inc](src/main/classic_reports.inc) | 经典蓝牙链路与手柄输入解码 |
 | [hid_report_parser.c](src/main/hid_report_parser.c) | HID Report Map 解析与标准输入解码 |
 | [main.lua](package/main.lua) | 配置、校准、映射、输入发布、Web API 和 `ble-controller` IPC |
 | [main.html](package/main.html) / [info.html](package/info.html) | 控制页面 / 使用说明 |
@@ -42,10 +53,11 @@ BLE / 经典蓝牙手柄 → hidpad.so → main.lua → controller / ble-main �
 | Xbox BLE | 主要按键、双摇杆和 LT/RT；含 Elite 2 基础输入，不含拨片、震动 |
 | Q34 / Q34U / Q36 | HID 描述符及部分 ShanWan 10 字节报告；无输入主动重连暂时关闭 |
 | 飞智 BLE HID / 安卓智连 | 含八爪鱼 5 的厂商初始化与输入报告适配 |
-| 北通 BFM | 含 KP20D 的 HID 输入、厂商会话和保活适配 |
+| Xbox 经典蓝牙 | 3.x 和 4.8 报告，含独立 Home 键与 4.8 View 键 |
+| PS4 DualShock 4、PS5 DualSense | 共用基础报告、PS4 和 PS5 扩展报告，含按键、双摇杆和扳机 |
 | 通用 BLE HID 手柄 | 根据 Report Map 解析方向键、按键、摇杆和扳机 |
 
-这是已实现的协议范围，不代表同品牌所有型号均已验证。经典蓝牙目前可解析 PS4 基本和扩展输入，以及两种 Xbox 格式的输入报告，暂不支持 USB 或 2.4G 接收器。**Q37 Pro D 档、GameSir Cyclone 2 尚未确认兼容**；扫描识别到名称不等于输入协议兼容。
+这是已实现的协议范围，不代表同品牌所有型号均已验证。暂不支持 USB 或 2.4G 接收器。**Q37 Pro D 档、GameSir Cyclone 2 尚未确认兼容**；扫描识别到名称不等于输入协议兼容。
 
 ### 如何增加手柄
 
@@ -62,7 +74,17 @@ BLE / 经典蓝牙手柄 → hidpad.so → main.lua → controller / ble-main �
 
 ## English
 
-1.2.1 adds experimental Classic Bluetooth support for PS4 and Xbox input formats. The firmware caches Classic link keys in RAM. You may need to pair again after rebooting the device. Scan and pair again if the address changes. Enter pairing mode, scan with the Classic Bluetooth button, select the controller and connect. Press a button to check input. The driver waits for both HID channels and a valid PS4 or Xbox report before marking the pad ready. The S3 firmware must provide the Classic host API. BLE still works on older firmware.
+Put the controller in pairing mode and press Scan. On compatible S3 firmware 1.220 or later, manual discovery runs two passes. Each pass scans BLE actively for 3 seconds, waits 0.2 seconds, then scans Classic for 4 seconds and looks up new names. Allow about 14.4 seconds plus name lookups. Results appear as they arrive. You can connect or stop at any time. Older firmware scans BLE only.
+
+Version 1.3.5 raises the input worker priority from 2 to 6 so it can process reports while the store is loading.
+
+Version 1.3.6 uses a fixed 20 ms Classic polling interval. The web page displays this value. Saved settings cannot override it.
+
+Version 1.3.7 tries the last eligible controller first, then other eligible BLE controllers, then a newly discovered Classic Xbox. Only Xbox controllers connect automatically over Classic Bluetooth. Select PS4 and PS5 manually. Manual scans leave the choice to you. Disconnecting manually pauses reconnection.
+
+Each background pass scans BLE passively for 2 seconds, pauses for 0.5 seconds and scans Classic for 3 seconds before selecting a controller. After an unexpected disconnection, retry delays are 3, 9 and 15 seconds. Subsequent passes start about 30 seconds apart. For controllers that return a name only during active scans, use manual selection the first time.
+
+Classic Xbox, DualShock 4 and DualSense basic controls are experimental. Press a button after pairing. The driver waits for both HID channels and a valid input report. Keys are cached in RAM, so you may need to pair again after a reboot or a transport switch.
 
 1.1.1 restores auto-connect fallback when the preferred controller is absent.
 Q34/Q36 proactive reconnection on missing input notifications is temporarily disabled;
@@ -83,6 +105,7 @@ BLE / Classic Bluetooth controller → hidpad.so → main.lua → controller / b
 | File | Responsibility |
 | --- | --- |
 | [hidpad_module.c](src/main/hidpad_module.c) | BLE discovery, pairing, GATT subscriptions, connection state machine and vendor protocols |
+| [classic_pad.inc](src/main/classic_pad.inc) / [classic_reports.inc](src/main/classic_reports.inc) | Classic transport and input decoding |
 | [hid_report_parser.c](src/main/hid_report_parser.c) | HID Report Map parsing and standard input decoding |
 | [main.lua](package/main.lua) | Settings, calibration, mapping, input publication, Web API and `ble-controller` IPC |
 | [main.html](package/main.html) / [info.html](package/info.html) | Control page / user instructions |
@@ -97,7 +120,8 @@ On firmware with event callbacks, a dedicated worker serializes BLE operations. 
 | Xbox BLE | Main buttons, sticks and LT/RT; includes Elite 2 basic input, without paddles or rumble |
 | Q34 / Q34U / Q36 | HID descriptors and selected ShanWan 10-byte reports; no-input proactive reconnection temporarily disabled |
 | Flydigi BLE HID / Android smart mode | Includes APEX 5 vendor initialization and input reports |
-| BTP / BETOP BFM | Includes KP20D HID input, vendor session and keepalive handling |
+| Xbox Classic Bluetooth | 3.x and 4.8 reports, including independent Guide and 4.8 View inputs |
+| PS4 DualShock 4 and PS5 DualSense | Shared basic and device-specific extended reports for buttons, sticks and triggers |
 | Generic BLE HID controllers | Report Map-based D-pad, button, stick and trigger decoding |
 
 This describes implemented protocols, not verified support for every model from a brand. USB and 2.4 GHz receivers are unsupported. **Q37 Pro D mode and GameSir Cyclone 2 remain unverified.** Recognizing a device name does not establish input compatibility.

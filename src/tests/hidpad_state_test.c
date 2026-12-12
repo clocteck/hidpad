@@ -88,7 +88,7 @@ int run_tests(void)
     /* A missing saved address must not block any supported-name fallback. */
     {
         const char *names[] = {"Xbox Controller", "Q34", "Q36 for Android",
-                               "BTP-KP20D BFM", "Flydigi APEX 5"};
+                               "Flydigi APEX 5"};
         unsigned int i;
         for (i=0; i<sizeof(names)/sizeof(names[0]); ++i) {
             setup(); device();
@@ -116,27 +116,29 @@ int run_tests(void)
     CHECK(select_auto_device(&test_inst)==NULL);
 
     setup(); ready(); test_inst.phase=PHASE_PAIRING;
-    CHECK(prepare_command(&test_inst,WORKER_COMMAND_SCAN,0)==MODULE_OK);
+    CHECK(prepare_command(&test_inst,WORKER_COMMAND_SCAN,0,NULL)==MODULE_OK);
     execute_worker_command(&test_inst,WORKER_COMMAND_SCAN);
     CHECK(scans==0 && test_cold.command_status==3 && test_inst.phase==PHASE_PAIRING);
     test_inst.scan_active=1; handle_event(&test_inst,&e);
     CHECK(test_inst.phase==PHASE_PAIRING); /* Late scan done cannot make input ready. */
 
-    setup(); ready(); prepare_command(&test_inst,WORKER_COMMAND_SCAN,0);
+    setup(); ready(); prepare_command(&test_inst,WORKER_COMMAND_SCAN,0,NULL);
     execute_worker_command(&test_inst,WORKER_COMMAND_SCAN);
     CHECK(scans==1 && test_inst.phase==PHASE_READY && test_cold.command_status==1);
     handle_event(&test_inst,&e); CHECK(test_cold.command_status==2 && !test_inst.scan_active);
 
-    setup(); ready(); prepare_command(&test_inst,WORKER_COMMAND_DISCONNECT,0);
+    setup(); ready(); prepare_command(&test_inst,WORKER_COMMAND_DISCONNECT,0,NULL);
     execute_worker_command(&test_inst,WORKER_COMMAND_DISCONNECT);
     CHECK(disconnects==1 && test_cold.command_status==1);
     e.irq=MODULE_BLE_IRQ_PERIPHERAL_DISCONNECT; handle_event(&test_inst,&e);
     CHECK(test_cold.command_status==2 && test_inst.manual_scan);
-    driver_poll(&test_inst); device(); e.irq=MODULE_BLE_IRQ_SCAN_DONE; handle_event(&test_inst,&e);
+    driver_poll(&test_inst);
+    CHECK(scans==0 && !test_inst.scan_active && test_inst.phase==PHASE_SELECT_DEVICE);
+    device(); e.irq=MODULE_BLE_IRQ_SCAN_DONE; handle_event(&test_inst,&e);
     CHECK(connects==0 && test_inst.phase==PHASE_SELECT_DEVICE);
 
     setup(); test_inst.auto_connect=0; CHECK(driver_start(&test_inst)==MODULE_OK);
-    prepare_command(&test_inst,WORKER_COMMAND_SCAN,0); execute_worker_command(&test_inst,WORKER_COMMAND_SCAN);
+    prepare_command(&test_inst,WORKER_COMMAND_SCAN,0,NULL); execute_worker_command(&test_inst,WORKER_COMMAND_SCAN);
     device(); test_inst.auto_connect=1; test_inst.auto_connect_dirty=1; driver_poll(&test_inst);
     CHECK(!test_inst.manual_scan);
     handle_event(&test_inst,&e); CHECK(connects==1);
@@ -156,7 +158,7 @@ int run_tests(void)
     CHECK(test_inst.state.connected && test_inst.phase==PHASE_READY);
 #endif
 
-    setup(); device(); prepare_command(&test_inst,WORKER_COMMAND_CONNECT,"01:02:03:04:05:06");
+    setup(); device(); prepare_command(&test_inst,WORKER_COMMAND_CONNECT,"01:02:03:04:05:06",NULL);
     test_inst.scan_result_count=0; /* Worker execution must not depend on the mutable list. */
     execute_worker_command(&test_inst,WORKER_COMMAND_CONNECT);
     CHECK(connects==1 && test_cold.command_status==1);
@@ -164,15 +166,15 @@ int run_tests(void)
     CHECK(test_cold.command_status==2 && !test_inst.last_error);
 
     setup(); ready(); forget_error=MODULE_ERR_UNSUPPORTED;
-    prepare_command(&test_inst,WORKER_COMMAND_FORGET,0); execute_worker_command(&test_inst,WORKER_COMMAND_FORGET);
+    prepare_command(&test_inst,WORKER_COMMAND_FORGET,0,NULL); execute_worker_command(&test_inst,WORKER_COMMAND_FORGET);
     CHECK(test_cold.command_status==1);
     e.irq=MODULE_BLE_IRQ_PERIPHERAL_DISCONNECT; handle_event(&test_inst,&e);
     CHECK(test_cold.command_status==3);
 
     setup(); test_inst.started=0; open_error=MODULE_ERR_BUSY;
-    prepare_command(&test_inst,WORKER_COMMAND_START,0); execute_worker_command(&test_inst,WORKER_COMMAND_START);
+    prepare_command(&test_inst,WORKER_COMMAND_START,0,NULL); execute_worker_command(&test_inst,WORKER_COMMAND_START);
     CHECK(test_cold.command_status==3 && !test_inst.started);
-    open_error=0; prepare_command(&test_inst,WORKER_COMMAND_START,0); execute_worker_command(&test_inst,WORKER_COMMAND_START);
+    open_error=0; prepare_command(&test_inst,WORKER_COMMAND_START,0,NULL); execute_worker_command(&test_inst,WORKER_COMMAND_START);
     CHECK(test_cold.command_status==2 && test_inst.started);
 
     setup(); CHECK(worker_wait_ms(&test_inst)==1000);
