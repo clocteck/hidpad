@@ -1,6 +1,6 @@
 # HID Pad
 
-Version / 版本：**1.3.7**
+Version / 版本：**2.0.0**
 
 [中文](#中文) · [English](#english)
 
@@ -14,7 +14,7 @@ Version / 版本：**1.3.7**
 
 1.3.6 将经典蓝牙轮询固定为 20 ms，页面只显示间隔，旧配置不会覆盖它。
 
-1.3.7 后台按上次成功连接的手柄、其他符合条件的 BLE 手柄、新发现的经典 Xbox 的顺序尝试连接。经典蓝牙仅自动连接 Xbox。PS4、PS5 请手动选择。手动扫描始终由你选择，手动断开会暂停自动重连。
+2.0.0 后台按上次成功连接的手柄、其他符合条件的 BLE 手柄、新发现的经典 Xbox 的顺序尝试连接。经典蓝牙仅自动连接 Xbox。PS4、PS5 请手动选择。手动扫描始终由你选择，手动断开会暂停自动重连。
 
 后台每轮被动扫描 BLE 2 秒，间隔 0.5 秒，再搜索经典蓝牙 3 秒，取名结束后按优先级连接。意外断开后依次等待 3、9、15 秒，随后以每轮开始时间为准，约 30 秒一轮。若手柄只在主动扫描时返回名称，首次请手动选择。
 
@@ -80,7 +80,7 @@ Version 1.3.5 raises the input worker priority from 2 to 6 so it can process rep
 
 Version 1.3.6 uses a fixed 20 ms Classic polling interval. The web page displays this value. Saved settings cannot override it.
 
-Version 1.3.7 tries the last eligible controller first, then other eligible BLE controllers, then a newly discovered Classic Xbox. Only Xbox controllers connect automatically over Classic Bluetooth. Select PS4 and PS5 manually. Manual scans leave the choice to you. Disconnecting manually pauses reconnection.
+Version 2.0.0 tries the last eligible controller first, then other eligible BLE controllers, then a newly discovered Classic Xbox. Only Xbox controllers connect automatically over Classic Bluetooth. Select PS4 and PS5 manually. Manual scans leave the choice to you. Disconnecting manually pauses reconnection.
 
 Each background pass scans BLE passively for 2 seconds, pauses for 0.5 seconds and scans Classic for 3 seconds before selecting a controller. After an unexpected disconnection, retry delays are 3, 9 and 15 seconds. Subsequent passes start about 30 seconds apart. For controllers that return a name only during active scans, use manual selection the first time.
 
