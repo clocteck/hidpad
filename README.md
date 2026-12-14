@@ -18,7 +18,7 @@ Version / 版本：**2.0.0**
 
 后台每轮被动扫描 BLE 2 秒，间隔 0.5 秒，再搜索经典蓝牙 3 秒，取名结束后按优先级连接。意外断开后依次等待 3、9、15 秒，随后以每轮开始时间为准，约 30 秒一轮。若手柄只在主动扫描时返回名称，首次请手动选择。
 
-经典蓝牙支持 Xbox、PS4 和 PS5 的基础输入，具体型号仍需实测。连接后按一下按键。两个 HID 通道均已建立且收到有效报告后才会就绪。密钥缓存在内存中，重启或切换协议后可能需要重新配对。
+经典蓝牙支持 Xbox、PS4、PS5 和 Switch Pro 的基础输入，具体型号仍需实测。Switch 模式请手动选择 Pro Controller，再按一下按键。两个 HID 通道均已建立且收到有效报告后才会就绪。密钥缓存在内存中，重启或切换协议后可能需要重新配对。
 
 1.1.1：恢复首选手柄不在场时自动连接其他受支持手柄；暂时关闭 Q34/Q36 无输入
 通知时的主动断线恢复，全零扫描地址的根因仍在排查。
@@ -55,6 +55,7 @@ BLE / 经典蓝牙手柄 → hidpad.so → main.lua → controller / ble-main �
 | 飞智 BLE HID / 安卓智连 | 含八爪鱼 5 的厂商初始化与输入报告适配 |
 | Xbox 经典蓝牙 | 3.x 和 4.8 报告，含独立 Home 键与 4.8 View 键 |
 | PS4 DualShock 4、PS5 DualSense | 共用基础报告、PS4 和 PS5 扩展报告，含按键、双摇杆和扳机 |
+| Switch Pro 经典蓝牙 | 模块 2.0.3 支持初始化、0x30 和 0x3F 输入，按设备和报告类型校正面键。ZL/ZR 对应数字扳机。启明星 2 建议选完整报告，需主固件支持 DM3 和 Sniff |
 | 通用 BLE HID 手柄 | 根据 Report Map 解析方向键、按键、摇杆和扳机 |
 
 这是已实现的协议范围，不代表同品牌所有型号均已验证。暂不支持 USB 或 2.4G 接收器。**Q37 Pro D 档、GameSir Cyclone 2 尚未确认兼容**；扫描识别到名称不等于输入协议兼容。
@@ -84,7 +85,7 @@ Version 2.0.0 tries the last eligible controller first, then other eligible BLE 
 
 Each background pass scans BLE passively for 2 seconds, pauses for 0.5 seconds and scans Classic for 3 seconds before selecting a controller. After an unexpected disconnection, retry delays are 3, 9 and 15 seconds. Subsequent passes start about 30 seconds apart. For controllers that return a name only during active scans, use manual selection the first time.
 
-Classic Xbox, DualShock 4 and DualSense basic controls are experimental. Press a button after pairing. The driver waits for both HID channels and a valid input report. Keys are cached in RAM, so you may need to pair again after a reboot or a transport switch.
+Classic Xbox, DualShock 4, DualSense and Switch Pro basic controls are experimental. For Switch mode, manually select Pro Controller and press a button after pairing. The driver waits for both HID channels and a valid input report. Keys are cached in RAM, so you may need to pair again after a reboot or a transport switch.
 
 1.1.1 restores auto-connect fallback when the preferred controller is absent.
 Q34/Q36 proactive reconnection on missing input notifications is temporarily disabled;
@@ -122,6 +123,7 @@ On firmware with event callbacks, a dedicated worker serializes BLE operations. 
 | Flydigi BLE HID / Android smart mode | Includes APEX 5 vendor initialization and input reports |
 | Xbox Classic Bluetooth | 3.x and 4.8 reports, including independent Guide and 4.8 View inputs |
 | PS4 DualShock 4 and PS5 DualSense | Shared basic and device-specific extended reports for buttons, sticks and triggers |
+| Switch Pro Classic Bluetooth | Module 2.0.3 handles initialization, 0x30 and 0x3F reports, and per-device face button layouts. ZL and ZR are digital triggers. |
 | Generic BLE HID controllers | Report Map-based D-pad, button, stick and trigger decoding |
 
 This describes implemented protocols, not verified support for every model from a brand. USB and 2.4 GHz receivers are unsupported. **Q37 Pro D mode and GameSir Cyclone 2 remain unverified.** Recognizing a device name does not establish input compatibility.

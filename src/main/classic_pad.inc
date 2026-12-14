@@ -11,6 +11,8 @@ static int classic_available(const hidpad_instance_t *inst)
 
 static device_profile_t classic_profile(const char *name)
 {
+    if (text_equal(name, "Pro Controller") || text_equal(name, "Switch Pro Controller") ||
+        text_equal(name, "Nintendo Switch Pro Controller")) return DEVICE_PROFILE_CLASSIC_SWITCH;
     if (text_contains(name, "xbox")) return DEVICE_PROFILE_CLASSIC_XBOX;
     if (text_contains(name, "dualsense")) return DEVICE_PROFILE_CLASSIC_PS5;
     if (text_equal(name, "Wireless Controller") || text_contains(name, "dualshock"))
@@ -69,6 +71,7 @@ static void classic_release(hidpad_instance_t *inst)
         bt->session = 0;
     }
     bt->control = bt->interrupt = 0;
+    bt->peer_name_requested = bt->pro.step = 0;
     bt->missing_names = bt->reading_names = bt->name_in_flight = 0;
     bt->deadline = 0;
     inst->scan_active = inst->state.connected = inst->state.connecting = inst->state.encrypted = 0;
@@ -206,6 +209,7 @@ static void classic_connect(hidpad_instance_t *inst, const char *address, const 
     copy_text(inst->state.name,sizeof(inst->state.name),name,strlen(name));
     bt->last_irq = bt->last_reason = 0;
     bt->last_status = MODULE_OK;
+    zero_bytes(&bt->pro,sizeof(bt->pro));
     int rc = classic_open(inst);
     inst->profile = classic_profile(name);
     if (inst->profile == DEVICE_PROFILE_CLASSIC_HID && classic_preferred(inst) &&
@@ -219,7 +223,20 @@ static void classic_connect(hidpad_instance_t *inst, const char *address, const 
     mark_status_dirty(inst);
 }
 
+#include "switch_pro.inc"
 #include "classic_reports.inc"
+
+/* Selecting a device mid-inquiry can skip name resolution. Some controllers
+ * need host output before the first input, so ask as soon as HID is open. */
+static void classic_peer_name(hidpad_instance_t *inst)
+{
+    classic_pad_t *bt = &inst->cold->classic;
+    uint8_t peer[6];
+    if (!bt->peer_name_requested && !classic_name_known(inst->state.name) &&
+        inst->host->bt.gap_remote_name && classic_address(inst->state.address,peer) &&
+        inst->host->bt.gap_remote_name(bt->session,peer,5000u) == MODULE_OK)
+        bt->peer_name_requested = 1;
+}
 
 static void classic_channel(hidpad_instance_t *inst, uint16_t psm)
 {
@@ -336,7 +353,8 @@ static void classic_event(hidpad_instance_t *inst, const module_bt_event_t *e)
                 bt->name_in_flight = 0;
             }
             classic_discovery(inst,e);
-        } else if (e->irq == MODULE_BT_IRQ_REMOTE_NAME && inst->phase == PHASE_READY &&
+        } else if (e->irq == MODULE_BT_IRQ_REMOTE_NAME &&
+                 (inst->phase == PHASE_READY || inst->phase == PHASE_CLASSIC_INPUT) &&
                  e->status == MODULE_OK && e->data_len && e->data_len < sizeof(inst->state.name) &&
                  !classic_name_known(inst->state.name)) {
             char address[18];
@@ -344,6 +362,11 @@ static void classic_event(hidpad_instance_t *inst, const module_bt_event_t *e)
             if (!text_equal(address,inst->state.address)) return;
             copy_text(inst->state.name,sizeof(inst->state.name),(const char *)e->data,e->data_len);
             classic_discovery(inst,e);
+            if (inst->phase == PHASE_CLASSIC_INPUT && inst->profile == DEVICE_PROFILE_CLASSIC_HID &&
+                classic_profile(inst->state.name) == DEVICE_PROFILE_CLASSIC_SWITCH) {
+                inst->profile = DEVICE_PROFILE_CLASSIC_SWITCH;
+                switch_pro_start(inst);
+            }
             mark_status_dirty(inst);
         }
         return;
@@ -400,15 +423,29 @@ static void classic_event(hidpad_instance_t *inst, const module_bt_event_t *e)
             bt->interrupt = e->cid;
             inst->phase = PHASE_CLASSIC_INPUT;
             bt->deadline = now_ms(inst) + 10000u;
+            if (inst->profile == DEVICE_PROFILE_CLASSIC_SWITCH) switch_pro_start(inst);
+            else if (inst->profile == DEVICE_PROFILE_CLASSIC_HID) classic_peer_name(inst);
             mark_status_dirty(inst);
         }
+        return;
+    case MODULE_BT_IRQ_L2CAP_CAN_SEND:
+        if (bt->pro.busy && e->cid == bt->interrupt) bt->pro.next_ms = now_ms(inst);
         return;
     case MODULE_BT_IRQ_L2CAP_DATA: {
         if (!bt->interrupt || e->cid != bt->interrupt || !inst->state.encrypted ||
             (inst->phase != PHASE_CLASSIC_INPUT && inst->phase != PHASE_READY)) return;
+        const int reply = inst->profile == DEVICE_PROFILE_CLASSIC_SWITCH && e->data_len >= 2 &&
+                          e->data[0] == 0xa1 && e->data[1] == 0x21;
+        if (reply && !switch_pro_reply(inst,e->data,e->data_len)) return;
         remember_input_packet(inst,e->cid,e->data,e->data_len);
         device_profile_t previous = inst->profile;
-        if (!decode_classic_input(inst,e->data,e->data_len)) return;
+        if (reply) {
+            if (!decode_classic_switch(&inst->decoded_work,e->data,e->data_len)) return;
+        } else {
+            if (!decode_classic_input(inst,e->data,e->data_len)) return;
+            if (inst->profile == DEVICE_PROFILE_CLASSIC_SWITCH && bt->pro.step == PRO_QUERY)
+                bt->pro.step = PRO_IDLE;
+        }
         if (previous != inst->profile) mark_status_dirty(inst);
         ++inst->input_notify_count;
         apply_decoded(inst,NULL,&inst->decoded_work);
@@ -422,12 +459,8 @@ static void classic_event(hidpad_instance_t *inst, const module_bt_event_t *e)
             inst->last_error = NULL;
             finish_command(inst,NULL);
             mark_status_dirty(inst);
-            /* A direct connection may interrupt inquiry before its name pass.
-             * Ask once over the encrypted ACL, without delaying input. */
-            uint8_t peer[6];
-            if (!classic_name_known(inst->state.name) && inst->host->bt.gap_remote_name &&
-                classic_address(inst->state.address,peer))
-                (void)inst->host->bt.gap_remote_name(bt->session,peer,5000u);
+            if (inst->profile == DEVICE_PROFILE_CLASSIC_SWITCH && !reply) switch_pro_live(inst);
+            classic_peer_name(inst);
         }
         return;
     }
@@ -464,12 +497,16 @@ static void classic_poll(hidpad_instance_t *inst)
     if (bt->reading_names) classic_read_names(inst);
     if (bt->deadline && (int32_t)(now_ms(inst) - bt->deadline) >= 0) {
         const char *error = inst->phase == PHASE_CLASSIC_INPUT ?
-            (inst->cold->last_report_len ? "Unknown Classic HID report format" : "No Classic HID input report") :
+            (inst->cold->last_report_len ? "Unknown Classic HID report format" :
+             bt->pro.mode_ack ? "Switch mode acknowledged but no HID input" :
+             bt->pro.sent ? "No Switch HID input after initialization" :
+             bt->pro.send_status ? "Switch HID output unavailable" : "No Classic HID input report") :
             inst->phase == PHASE_PAIRING ? "Classic pairing timed out" :
             inst->phase == PHASE_CONNECTING ? "Classic page timed out" :
             inst->scan_active ? "Classic inquiry timed out" : "HID channel timed out";
         classic_fail(inst,error,MODULE_ERR_IO);
     }
+    if (bt->pro.step) switch_pro_poll(inst);
     if (inst->phase == PHASE_WAIT_RESCAN && (int32_t)(now_ms(inst)-inst->next_scan_ms) >= 0) {
         if (!inst->auto_connect || inst->manual_scan) {
             inst->phase = PHASE_SELECT_DEVICE;

@@ -73,6 +73,9 @@ add_custom_command(
         -o "${HIDPAD_OBJECT_DIR}/hid_report_parser.o"
     DEPENDS
         "${CMAKE_CURRENT_LIST_DIR}/main/hidpad_module.c"
+        "${CMAKE_CURRENT_LIST_DIR}/main/classic_pad.inc"
+        "${CMAKE_CURRENT_LIST_DIR}/main/classic_reports.inc"
+        "${CMAKE_CURRENT_LIST_DIR}/main/switch_pro.inc"
         "${CMAKE_CURRENT_LIST_DIR}/main/hid_report_parser.c"
         "${CMAKE_CURRENT_LIST_DIR}/main/hid_report_parser.h"
         "${MODULE_ABI_DIR}/module_abi.h"

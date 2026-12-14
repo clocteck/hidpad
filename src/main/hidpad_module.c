@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define HIDPAD_VERSION "2.0.0"
+#define HIDPAD_VERSION "2.0.3"
 #define HIDPAD_EXPORT __attribute__((visibility("default")))
 #define HIDPAD_MAX_REPORTS 12
 #define HIDPAD_MAX_BLE_RESULTS 16
@@ -216,6 +216,7 @@ typedef enum device_profile_t {
     DEVICE_PROFILE_CLASSIC_PS5,
     DEVICE_PROFILE_CLASSIC_HID,
     DEVICE_PROFILE_CLASSIC_XBOX,
+    DEVICE_PROFILE_CLASSIC_SWITCH,
 } device_profile_t;
 
 typedef enum pending_read_t {
@@ -308,6 +309,13 @@ typedef struct vendor_channel_t {
     uint8_t flydigi_nus_notify;
 } vendor_channel_t;
 
+typedef struct switch_pro_t {
+    uint32_t next_ms, sent, query_start, last_live, replies;
+    int32_t send_status;
+    uint8_t step, busy, pending, pending_mode, last_cmd, last_reply, last_ack, mode_ack;
+    uint8_t query_cmd, sampled, sample[9];
+} switch_pro_t;
+
 typedef struct classic_pad_t {
     module_bt_session_t session;
     module_bt_event_t event;
@@ -315,7 +323,8 @@ typedef struct classic_pad_t {
     uint32_t deadline, last_irq, last_reason;
     int32_t last_status;
     uint16_t control, interrupt;
-    uint8_t active, reading_names, name_in_flight;
+    uint8_t active, reading_names, name_in_flight, peer_name_requested;
+    switch_pro_t pro;
     uint32_t missing_names; /* Indices into the combined 16 BLE + 6 Classic results. */
     uint32_t device_class[HIDPAD_MAX_SCAN_RESULTS];
 } classic_pad_t;
@@ -578,6 +587,7 @@ static int32_t resolve_classic(module_host_resolve_v2_fn resolve, void *resolve_
     HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_GAP_PAIR_V1, s_host.bt.gap_pair);
     HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_GAP_FORGET_DEVICE_V1, s_host.bt.gap_forget_device);
     HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_L2CAP_CONNECT_V1, s_host.bt.l2cap_connect);
+    HIDPAD_RESOLVE_OPTIONAL(MODULE_PROC_BT_L2CAP_SEND_V1, s_host.bt.l2cap_send);
     return MODULE_OK;
 }
 
@@ -768,13 +778,15 @@ static const char *phase_text(driver_phase_t phase)
 static int is_classic_profile(device_profile_t profile)
 {
     return profile == DEVICE_PROFILE_CLASSIC_HID || profile == DEVICE_PROFILE_CLASSIC_PS ||
-           profile == DEVICE_PROFILE_CLASSIC_PS5 || profile == DEVICE_PROFILE_CLASSIC_XBOX;
+           profile == DEVICE_PROFILE_CLASSIC_PS5 || profile == DEVICE_PROFILE_CLASSIC_XBOX ||
+           profile == DEVICE_PROFILE_CLASSIC_SWITCH;
 }
 
 static const char *profile_text(device_profile_t profile)
 {
     if (profile == DEVICE_PROFILE_CLASSIC_HID) return "classic-hid";
     if (profile == DEVICE_PROFILE_CLASSIC_XBOX) return "classic-xbox";
+    if (profile == DEVICE_PROFILE_CLASSIC_SWITCH) return "classic-switch";
     if (profile == DEVICE_PROFILE_CLASSIC_PS) return "classic-ps";
     if (profile == DEVICE_PROFILE_CLASSIC_PS5) return "classic-ps5";
     if (profile == DEVICE_PROFILE_XBOX) return "xbox";
@@ -787,6 +799,7 @@ static int parse_profile_text(const char *text, device_profile_t *profile)
     if (!text || !text[0] || !profile) return 0;
     if (text_equal(text, "classic-hid")) *profile = DEVICE_PROFILE_CLASSIC_HID;
     else if (text_equal(text, "classic-xbox")) *profile = DEVICE_PROFILE_CLASSIC_XBOX;
+    else if (text_equal(text, "classic-switch")) *profile = DEVICE_PROFILE_CLASSIC_SWITCH;
     else if (text_equal(text, "classic-ps")) *profile = DEVICE_PROFILE_CLASSIC_PS;
     else if (text_equal(text, "classic-ps5")) *profile = DEVICE_PROFILE_CLASSIC_PS5;
     else if (text_equal(text, "xbox")) *profile = DEVICE_PROFILE_XBOX;
@@ -3276,10 +3289,25 @@ static void fill_diagnostics(lua_State *L, hidpad_instance_t *inst, int table_in
 {
     const hidpad_host_api_t *host = inst->host;
     char report_hex[HIDPAD_REPORT_CACHE_SIZE * 2u + 1u];
+    set_string_at(L, host, table_index, "driver_version", HIDPAD_VERSION);
+    set_integer_at(L, host, table_index, "switch_passive_ms", PRO_PASSIVE_MS);
     if (inst->cold->classic.active) {
         classic_pad_t *bt = &inst->cold->classic;
         classic_stats(inst);
         set_integer_at(L, host, table_index, "bt_input_reports", inst->input_notify_count);
+        if (inst->profile == DEVICE_PROFILE_CLASSIC_SWITCH) {
+            set_integer_at(L, host, table_index, "switch_report_id", inst->state.report_id);
+            set_integer_at(L, host, table_index, "switch_tx_count", bt->pro.sent);
+            set_integer_at(L, host, table_index, "switch_tx_status", bt->pro.send_status);
+            set_integer_at(L, host, table_index, "switch_last_cmd", bt->pro.last_cmd);
+            set_integer_at(L, host, table_index, "switch_last_reply", bt->pro.last_reply);
+            set_integer_at(L, host, table_index, "switch_last_ack", bt->pro.last_ack);
+            set_integer_at(L, host, table_index, "switch_mode_ack", bt->pro.mode_ack);
+            set_integer_at(L, host, table_index, "switch_queries_rx", bt->pro.replies);
+            set_integer_at(L, host, table_index, "switch_query_cmd", bt->pro.query_cmd);
+            bytes_to_hex(report_hex, sizeof(report_hex), bt->pro.sample, sizeof(bt->pro.sample));
+            set_string_at(L, host, table_index, "switch_sample", report_hex);
+        }
         set_integer_at(L, host, table_index, "bt_irq", bt->last_irq);
         set_integer_at(L, host, table_index, "bt_status", bt->last_status);
         set_integer_at(L, host, table_index, "bt_reason", bt->last_reason);
@@ -3666,6 +3694,19 @@ static int l_set_preferred(lua_State *L)
     return 1;
 }
 
+static int l_set_switch_mode(lua_State *L)
+{
+    hidpad_instance_t *inst = lua_instance(L, &s_host);
+    if (!inst || !s_host.lua.isnumber(L, 1)) return push_error(L, &s_host, "Switch report mode required");
+    const int64_t mode = s_host.lua.tointeger(L, 1);
+    if (!instance_lock(inst, 1000)) return push_error(L, &s_host, "hidpad state is busy");
+    const int ok = switch_pro_set_mode(inst,mode);
+    instance_unlock(inst);
+    if (!ok) return push_error(L, &s_host, "Switch report mode unavailable");
+    s_host.lua.pushboolean(L, 1);
+    return 1;
+}
+
 static int l_set_auto_connect(lua_State *L)
 {
     hidpad_instance_t *inst = lua_instance(L, &s_host);
@@ -3775,6 +3816,7 @@ HIDPAD_EXPORT int32_t module_luaopen_v1(void *instance, lua_State *L)
     set_function(L, "connect", l_connect, inst);
     set_function(L, "set_preferred", l_set_preferred, inst);
     set_function(L, "set_auto_connect", l_set_auto_connect, inst);
+    set_function(L, "set_switch_mode", l_set_switch_mode, inst);
     set_function(L, "disconnect", l_disconnect, inst);
     set_function(L, "pair", l_pair, inst);
     set_function(L, "forget", l_forget, inst);

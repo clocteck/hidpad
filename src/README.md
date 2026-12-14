@@ -1,6 +1,15 @@
-# HID Pad Service 2.0.0 / Module 2.0.0
+# HID Pad Service 2.0.0 / Module 2.0.3
 
 ## 本次更新
+
+- 模块 2.0.2 支持手动选择经典蓝牙的 `Pro Controller`。在加密并建立 HID 双通道后，先给手柄 600 ms 自行上报。若没有有效输入，`switch_pro.inc` 通过 Interrupt 请求设备信息、设置 `0x30` 模式和玩家灯。确认模式但未收到输入时，继续发送 IMU 和震动使能指令，马达参数保持静止。仍无输入时尝试主动读状态、补齐长度的模式指令及 `0x3F` 模式。初始化沿用 10 秒首包超时。
+- 普通 `0x21` 命令应答不能使会话就绪。主动查询同一子命令，且应答的按键或摇杆区域发生变化后才使用轮询输入。一次只等待一条查询，回复后至少间隔 20 ms。出现 `0x30` 或 `0x3F` 主动上报时立即停止查询。轮询已就绪后连续 1.5 秒没有回复则断开并清空按键。
+- `classic_reports.inc` 解析 `0x30` 的 12 位双摇杆和 `0x3F` 的 16 位双摇杆。按实体位置映射，任天堂 B/A/Y/X 对应 HID Pad A/B/X/Y。ZL、ZR 对应数字 LT、RT，减号、加号、截图对应 View、Menu、Share。
+- `/hidpad/api/diagnostics` 的 `driver_version` 为模块版本。`switch_tx_count` 记录成功入队的子命令数，`switch_tx_status` 为最近发送结果，`switch_last_cmd`、`switch_last_reply`、`switch_last_ack` 分别记录最近发送的命令、匹配的回复命令和应答字节。`switch_mode_ack` 是已确认的模式号，0 表示尚未确认。`switch_queries_rx` 统计匹配的状态查询应答，`switch_sample` 记录最近一次查询的按键和摇杆区域。
+- 报告格式参考 [Switch 蓝牙 HID 笔记](https://github.com/dekuNukem/Nintendo_Switch_Reverse_Engineering/blob/master/bluetooth_hid_notes.md) 和 [Bluepad32 Switch 解析器](https://github.com/ricardoquesada/bluepad32/blob/main/src/components/bluepad32/parser/uni_hid_parser_switch.c)。
+- 启明星 2 的 Switch 模式需要主固件支持 DM3 接收和短间隔 Sniff 协商。原版 1.221 拒收 DM3，单独修复 DM3 后能读到握手应答里的摇杆值，但按键和扳机仍为零。支持 Sniff 的 1.221 测试版能主动收到 `0x3F`。主固件的 `bt_crc_errors` 还包括无法解码的载荷。
+- 2.0.3 可在 `set_config` 中按手柄地址设置 `switch_report_modes`，值为 48（完整）、63（简单）或 0（取消指定）。每次连接只请求一次，也可连接中切换。`switch_simple_order` 和 `switch_full_order` 按地址分别校正两种格式的面键。四个字符按基础解析得到的 A、B、X、Y 顺序指定目标按键，例如 `YXBA`。校正在通用按键映射之前生效，不影响其他手柄。
+- 启明星 2 实测使用完整报告 48 和 `switch_full_order` 的 `BAYX`。首次连接收到简单报告后切换到完整报告，实测面键、十字键、双摇杆及 LT/RT 可用。简单报告中十字键采样始终处于中立位。配置按完整经典蓝牙地址保存，地址改变后需重新配置。
 
 - 2.0.0 自动连接优先级为上次就绪的可自动连接手柄、其他符合条件的 BLE 手柄、新发现的经典 Xbox。经典蓝牙只自动连接 Xbox。保存过的 PS4、PS5 仍须手动连接，手动扫描不触发自动选择。
 - 自动搜索每轮 BLE 被动扫描 2 秒，非阻塞等待 500 ms，再搜索经典蓝牙 3 秒。取名完成后统一选择。断开后按 3、9、15 秒等待，随后约每 30 秒启动一轮，取名耗时包含在周期内。
@@ -14,7 +23,7 @@
 - 协议参考 [Bluepad32 Xbox](https://github.com/ricardoquesada/bluepad32/blob/main/src/components/bluepad32/parser/uni_hid_parser_xboxone.c)、[SDL DualSense](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_ps5.c) 和 [Linux hid-playstation](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c)。模块仍使用固件的 BLE 与经典蓝牙 Host。
 - 经典蓝牙要求固件支持加密及 `MODULE_BT_CAP_RAM_BONDS`。主固件只在 PSRAM 中缓存最多 8 条密钥，重启清空。首选地址用于寻呼，地址变化时需要重新扫描。
 - 开机 10 秒内后台只搜 BLE，给 Wi-Fi 留出启动时间。普通双扫结束后从当轮结果选择。经典 Xbox 优先使用记住的地址或唯一同名项。没有优先项时，先选符合条件的 BLE 手柄，最后才尝试唯一的经典 Xbox。多个 Xbox 无法区分时请手动选择。显式 rescan 仍可按保存的 Xbox 地址尝试直连。
-- 连接时若名称仍是 BT 或 BT HID，收到首个有效输入后通过当前加密链路补查一次名称。查询失败不影响操控。
+- 连接时若名称仍是 BT 或 BT HID，通用手柄在 HID 双通道打开时通过加密链路补查名称，识别出 Pro Controller 后启动初始化。查询失败不阻塞其他手柄的输入。
 - 对端完成加密并收到可解码报告后才置 ready，此时由 Lua 保存地址。未知格式可通过 `/hidpad/api/diagnostics` 查看报告前缀、通道和时隙统计。交互式 PIN 和数字确认暂不支持。
 - src/tests/classic_pad_test.c 包含原 BLE 状态机测试，再用模拟事件验证切换、配对、双通道和按键。编译测试时同时链接 hid_report_parser.c，并将主固件 src/dynmod 加到头文件路径。
 

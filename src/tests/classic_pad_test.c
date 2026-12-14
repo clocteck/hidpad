@@ -494,6 +494,8 @@ static int combined_scan_test(void)
     return 0;
 }
 
+#include "switch_pro_test.inc"
+
 int main(void)
 {
     const uint8_t basic[] = {0xa1,1,128,128,255,0,0x21,0x31,1,255,0};
@@ -525,6 +527,8 @@ int main(void)
     if (saved) return saved;
     int combined=combined_scan_test();
     if (combined) return combined;
+    int pro=switch_pro_test();
+    if (pro) return pro;
     classic_opened=pairing=psm=closed=0; last_page_ms=0; name_requests=0;
     setup(); test_inst.session=1; test_inst.scan_active=1;
     CHECK(!command(WORKER_COMMAND_SCAN_CLASSIC, 0) && test_inst.session==1);

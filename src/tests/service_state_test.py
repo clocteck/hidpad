@@ -125,6 +125,48 @@ for name in ("BT HID", "Xbox Wireless Controller"):
     saved = json.loads(files["/sd/apps/hidpad/config.json"])
     assert saved["preferred_address"] == "01:02:03:04:1A:59" and saved["preferred_name"] == name
 
+# Correct the order of simple Switch face bits for one gamepad only,
+# preserving the user's regular mapping, directions and all other pads.
+pad_address = "01:02:03:04:1A:59"
+assert api.command("set_config", lua_value({"switch_simple_order": {pad_address:"YXBA"}}))[0]
+api.load()
+for address, profile, report, raw, expected in [
+    (pad_address,"classic-switch",63,128,16),
+    (pad_address,"classic-switch",63,64,32),
+    (pad_address,"classic-switch",63,32,64),
+    (pad_address,"classic-switch",63,16,128),
+    (pad_address,"classic-switch",63,0x8a1,0x851),
+    (pad_address,"classic-switch",48,128,128),
+    (pad_address,"classic-xbox",1,128,128),
+    ("01:02:03:04:1A:58","classic-switch",63,128,128)]:
+    runtime.globals().next_state = lua_value({"ready":True,"connected":True,"profile":profile,
+        "transport":"classic","address":address,"report_id":report,"buttons":raw})
+    api.poll()
+    assert api.input().buttons == expected, (profile, report, raw, api.input().buttons)
+
+runtime.execute("mode_changes=0")
+driver.set_switch_mode = runtime.eval("function(value) mode_changes=mode_changes+1; desired_mode=value; return true end")
+assert api.command("set_config",lua_value({"switch_report_modes":{pad_address:48}}))[0]
+assert runtime.globals().mode_changes == 0
+runtime.globals().next_state = lua_value({"connected":True, "ready":True, "address":pad_address,
+                                         "profile":"classic-switch","report_id":63})
+api.poll()
+api.poll()
+assert runtime.globals().mode_changes == 1 and runtime.globals().desired_mode == 48
+assert api.command("set_config",lua_value({"switch_report_modes":{pad_address:63}}))[0]
+assert runtime.globals().mode_changes == 2 and runtime.globals().desired_mode == 63
+
+# First complete sequence recorded in full mode on a GameSir controller.
+assert api.command("set_config", lua_value({"switch_full_order":{pad_address:"BAYX"},
+                                          "switch_report_modes":{pad_address:48}}))[0]
+api.load()
+for raw, expected in [(32,16), (16,32), (128,64), (64,128), (1,1), (2,2), (4,4), (8,8), (0,0)]:
+    runtime.globals().next_state = lua_value({"connected":True, "ready":True,"address":pad_address,
+        "profile":"classic-switch","report_id":48,"buttons":raw,"lt":65535,"rt":65535})
+    api.poll()
+    assert api.input().buttons == expected and api.state().output.buttons == expected
+    assert api.state().output.lt == 65535 and api.state().output.rt == 65535
+
 # SD write failure does not silently commit the policy.
 runtime.globals().file.putcontents = lambda path, raw: False
 assert api.command("set_config",lua_value({"classic_interval_ms":15}))[0] is False

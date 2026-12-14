@@ -71,6 +71,9 @@ local function default_config()
     preferred_name = "",
     deadzone = 3200,
     mapping = mapping,
+    switch_simple_order = {},
+    switch_full_order = {},
+    switch_report_modes = {},
     axes = { lx = default_axis(), ly = default_axis(), rx = default_axis(), ry = default_axis() },
     triggers = { lt = { min = 0, max = 65535 }, rt = { min = 0, max = 65535 } },
   }
@@ -96,7 +99,29 @@ local S = {
   last_completed_command = 0,
 }
 
+-- On compatible Switch pads, the low four bits of report 0x3F can be
+-- wired in a different order. Normalize only the calibrated peer before
+-- the user's ordinary mapping. Build the table outside the input loop.
+local switch_masks = {}
+local function face_masks(orders)
+  local result = {}
+  for address, order in pairs(orders) do
+    local masks = {}
+    for keys = 0, 15 do
+      local value = 0
+      for i = 1, 4 do
+        if keys & (1 << (i - 1)) ~= 0 then value = value | BUTTON_BY_KEY[order:sub(i,i)].bit end
+      end
+      masks[keys] = value
+    end
+    result[address] = masks
+  end
+  return result
+end
+
 local function rebuild_mapping_bits()
+  switch_masks[0x3f] = face_masks(S.config.switch_simple_order)
+  switch_masks[0x30] = face_masks(S.config.switch_full_order)
   for _, destination in ipairs(BUTTONS) do
     local source = BUTTON_BY_KEY[S.config.mapping[destination.key] or "NONE"]
     destination.source_bit = source and source.bit or 0
@@ -185,6 +210,22 @@ local function merge_config(doc)
     for _, item in ipairs(BUTTONS) do
       local source = doc.mapping[item.key]
       if source == "NONE" or BUTTON_BY_KEY[source] then S.config.mapping[item.key] = source end
+    end
+  end
+  for _, field in ipairs({"switch_simple_order","switch_full_order","switch_report_modes"}) do
+    if type(doc[field]) == "table" then
+      for address, value in pairs(doc[field]) do
+        if type(address) == "string" and address:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then
+          local peer = address:upper()
+          if field == "switch_report_modes" then
+            if value == 0 then S.config[field][peer] = nil
+            elseif value == 0x30 or value == 0x3f then S.config[field][peer] = value end
+          elseif type(value) == "string" and #value == 4 and value:find("A") and value:find("B")
+              and value:find("X") and value:find("Y") then
+            S.config[field][peer] = value
+          end
+        end
+      end
     end
   end
   if type(doc.axes) == "table" then
@@ -354,7 +395,12 @@ end
 local function update_output(raw)
   local output = S.output
   output.connected = raw.connected == true
-  output.buttons = map_buttons(raw.buttons)
+  local buttons = raw.buttons or 0
+  if raw.profile == "classic-switch" and switch_masks[raw.report_id] then
+    local masks = switch_masks[raw.report_id][raw.address]
+    if masks then buttons = (buttons & ~0xf0) | masks[(buttons >> 4) & 15] end
+  end
+  output.buttons = map_buttons(buttons)
   output.lx = calibrate_axis(raw.lx, S.config.axes.lx)
   output.ly = calibrate_axis(raw.ly, S.config.axes.ly)
   output.rx = calibrate_axis(raw.rx, S.config.axes.rx)
@@ -409,6 +455,21 @@ local function driver_call(name, ...)
   if not ok then return false, tostring(result) end
   if result == nil or result == false then return false, tostring(err or "driver failed") end
   return true, err -- Optional command id is the driver's second result.
+end
+
+local function apply_switch_mode()
+  local raw = S.raw
+  if not raw.ready or not raw.connected or raw.profile ~= "classic-switch" then
+    S.mode_peer, S.mode_requested = nil, nil
+    return
+  end
+  local mode = S.config.switch_report_modes[raw.address]
+  if S.mode_peer == raw.address and S.mode_requested == mode then return end
+  S.mode_peer, S.mode_requested = raw.address, mode
+  if mode and S.driver and type(S.driver.set_switch_mode) == "function" then
+    local ok, err = driver_call("set_switch_mode", mode)
+    if not ok then S.last_error = err end
+  end
 end
 
 local function set_auto_connect(enabled)
@@ -507,7 +568,7 @@ local function poll_driver()
     S.raw.notify_count = raw.notify_count or S.raw.notify_count or 0
 
   end
-  if status_update then consume_driver_status(S.raw) end
+  if status_update then consume_driver_status(S.raw); apply_switch_mode() end
   sample_calibration(S.raw)
   S.last_driver_seq = S.raw.seq or S.last_driver_seq
   publish(S.raw)
@@ -780,6 +841,7 @@ local function handle_command(topic, payload)
       rebuild_mapping_bits()
       return false, save_err
     end
+    apply_switch_mode()
     publish(S.raw)
     return true, nil
   end
