@@ -1,12 +1,14 @@
 # HID Pad
 
-Version / 版本：**2.0.0**
+Version / 版本：**2.0.1**
 
 [中文](#中文) · [English](#english)
 
 设备资料：[HoloCubic 平台介绍](https://clocteck.com/pages/holocubic) · [ClocTeck 官网](https://clocteck.com/)
 
 ## 中文
+
+2.0.1 新增网页手柄，支持触屏、键盘改键和断线自动释放。控制页和网页手柄页左上角均提供返回按钮。
 
 让手柄进入配对模式，点击「扫描」。支持经典蓝牙的 S3 固件 1.220 及以上版本会搜索 2 轮。每轮先主动扫描 BLE 3 秒，间隔 0.2 秒，再搜索经典蓝牙 4 秒，随后读取新设备名称。基础时间约 14.4 秒，取名另计。页面合并两轮结果，显示名称、协议和地址末四位。可随时点选或停止。其他固件仅扫描 BLE。
 
@@ -77,6 +79,8 @@ BLE / 经典蓝牙手柄 → hidpad.so → main.lua → controller / ble-main �
 从连接管理进入「网页手柄」，或打开 `http://设备IP/hidpad/remote/`。接管后，触屏或键盘可向 `ble-main` 发送 16 个数字按键，模拟轴和扳机归零。键盘映射保存在当前浏览器。退出、页面失焦或心跳中断约 3 秒后恢复实体输入。其他页面可主动接管，请在可信局域网使用。功能移植自[游侠173的网页手柄](https://github.com/youxia173/youxia173-holocubic-apps/tree/f0f3ff63ee2677d8e950a8f004db093bc35a03ef/hidpad)。
 
 ## English
+
+Version 2.0.1 adds a touch and keyboard web gamepad with custom key bindings, automatic release on disconnect and back links on both control pages.
 
 Put the controller in pairing mode and press Scan. On compatible S3 firmware 1.220 or later, manual discovery runs two passes. Each pass scans BLE actively for 3 seconds, waits 0.2 seconds, then scans Classic for 4 seconds and looks up new names. Allow about 14.4 seconds plus name lookups. Results appear as they arrive. You can connect or stop at any time. Older firmware scans BLE only.
 

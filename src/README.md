@@ -1,4 +1,4 @@
-# HID Pad Service 2.0.0 / Module 2.0.0
+# HID Pad Service 2.0.1 / Module 2.0.0
 
 ## 本次更新
 
