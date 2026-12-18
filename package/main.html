@@ -21,7 +21,7 @@
  <div id="message" class="notice" role="status" aria-live="polite" hidden></div>
  <div class="layout">
   <section class="card" id="connection">
-   <div class="section-head"><h2 data-t="connection">连接管理</h2><span class="number">01</span></div>
+   <div class="section-head"><h2 data-t="connection">连接管理</h2><a href="/hidpad/remote/" data-t="webPad" style="color:inherit;text-underline-offset:4px">网页手柄</a></div>
    <div class="device-card"><svg class="device-icon" viewBox="0 0 48 36" fill="none" aria-hidden="true"><path d="M13 8h22c5 0 7 6 8 12l1 6c1 5-4 7-7 4l-6-5H17l-6 5c-4 3-9 1-7-4l1-6c1-6 3-12 8-12Z" stroke="currentColor" stroke-width="2.2"/><path d="M14 13v10m-5-5h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="34" cy="14" r="2" fill="currentColor"/><circle cx="39" cy="19" r="2" fill="currentColor"/></svg><div><div class="device-name" id="device" data-t="noDevice">等待手柄连接</div><div class="device-address" id="address">—</div></div></div>
    <div class="device-meta"><span class="tag" id="transport">BLE</span><span class="tag" id="phase" data-t="loading">读取中</span></div>
    <label class="toggle-row" for="autoConnect"><span class="toggle-text" data-t="autoConnect">自动连接手柄</span><span class="switch"><input id="autoConnect" type="checkbox" checked disabled role="switch" aria-describedby="autoHint"><span></span></span></label>
@@ -80,6 +80,7 @@ const deviceRows=new Map();
 const shortAddress=address=>address?address.replace(/[:-]/g,'').slice(-4).toUpperCase():'—';
 const displayText=text=>text.replace(/\b(?:(?:[a-f\d]{2}[:-]){5}[a-f\d]{2}|[a-f\d]{12})\b/gi,shortAddress);
 const selectedDevice=()=>[...deviceRows.values()].find(row=>row.radio.checked)?.device;
+for(const [code,label] of Object.entries({'zh-CN':'网页手柄','zh-TW':'網頁手把',en:'Web Pad',ja:'ウェブパッド',de:'Web-Gamepad'})) if(T[code]) T[code].webPad=label;
 const t=key=>T[lang][key]||T.en[key]||key;
 function message(text,bad=false,kind='ui'){messageKind=kind;$('message').textContent=displayText(text||'');$('message').hidden=!text;$('message').classList.toggle('bad',bad);}
 function translate(code){lang=T[code]?code:'zh-CN';document.documentElement.lang=lang;document.querySelectorAll('[data-t]').forEach(el=>el.textContent=t(el.dataset.t));document.title='HID Pad · '+t('connection');document.querySelectorAll('option[data-none]').forEach(el=>el.textContent=t('none'));}

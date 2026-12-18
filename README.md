@@ -70,7 +70,11 @@ BLE / 经典蓝牙手柄 → hidpad.so → main.lua → controller / ble-main �
 
 模块依赖宿主提供的 `module_abi.h`。原生 S3 构建使用 [build-s3-module.ps1](tools/build-s3-module.ps1)，传入 `-Compiler`（`xtensa-esp32s3-elf-gcc.exe` 完整路径）与 `-ModuleAbiDir`（ABI 头文件目录）。脚本只构建模块，并更新 `package/modules/hidpad.so`。不同芯片需要使用匹配的工具链和宿主 ABI，不能共用预编译 `.so`。
 
-将 `package/` 内容部署到 `/sd/apps/hidpad/`，保留设备上的 `config.json`，更新后重启 HID Pad 服务。运行包包括 `app.info`、`main.lua`、`main.html`、`info.html` 和 `modules/hidpad.so`。
+将 `package/` 内容部署到 `/sd/apps/hidpad/`，保留设备上的 `config.json`，更新后重启 HID Pad 服务。运行包包括 `app.info`、`main.lua`、`main.html`、`info.html`、`modules/hidpad.so` 及网页手柄的 `remote.html`、`remote.js`、`keyboard_mapping.js`、`remote_input.lua`。
+
+### 网页手柄
+
+从连接管理进入「网页手柄」，或打开 `http://设备IP/hidpad/remote/`。接管后，触屏或键盘可向 `ble-main` 发送 16 个数字按键，模拟轴和扳机归零。键盘映射保存在当前浏览器。退出、页面失焦或心跳中断约 3 秒后恢复实体输入。其他页面可主动接管，请在可信局域网使用。功能移植自[游侠173的网页手柄](https://github.com/youxia173/youxia173-holocubic-apps/tree/f0f3ff63ee2677d8e950a8f004db093bc35a03ef/hidpad)。
 
 ## English
 
@@ -137,4 +141,4 @@ This describes implemented protocols, not verified support for every model from 
 
 The module requires the host's `module_abi.h`. For native S3 builds, run [build-s3-module.ps1](tools/build-s3-module.ps1) with `-Compiler` (the full path to `xtensa-esp32s3-elf-gcc.exe`) and `-ModuleAbiDir` (the ABI header directory). It builds only the module and updates `package/modules/hidpad.so`. Other chip targets require their matching toolchain and host ABI; prebuilt `.so` files are not interchangeable.
 
-Deploy the contents of `package/` to `/sd/apps/hidpad/`, preserve the device's `config.json`, and restart the HID Pad service. The runtime package contains `app.info`, `main.lua`, `main.html`, `info.html` and `modules/hidpad.so`.
+Deploy the contents of `package/` to `/sd/apps/hidpad/`, preserve the device's `config.json`, and restart the HID Pad service. The runtime package contains `app.info`, `main.lua`, `main.html`, `info.html`, `modules/hidpad.so`, `remote.html`, `remote.js`, `keyboard_mapping.js` and `remote_input.lua`. Open `/hidpad/remote/` on a trusted LAN to control `ble-main` with a touchscreen or keyboard. Physical input resumes on release, focus loss or three seconds without a heartbeat.

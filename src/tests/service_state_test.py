@@ -18,9 +18,19 @@ runtime.globals().json = runtime.table_from({
 })
 runtime.globals().file = runtime.table_from({"getcontents": files.get, "putcontents": write})
 source = (Path(__file__).parents[2] / "package/main.lua").read_text(encoding="utf-8")
+runtime.globals().remote_path = (Path(__file__).parents[2] / "package/remote_input.lua").as_posix()
+runtime.execute("""
+local load_from_disk = loadfile
+function loadfile(path)
+  assert(path == "/sd/apps/hidpad/remote_input.lua")
+  return load_from_disk(remote_path)
+end
+now_ms = 0
+function millis() return now_ms end
+""")
 assert not isinstance(runtime.eval("load")(source), tuple)
 api = runtime.execute(source[:source.rindex("\nload_config()\n")] + """
-return {state=state_snapshot, input=input_snapshot, command=handle_command,
+return {remote=remote, publish=function() publish(S.raw) end, state=state_snapshot, input=input_snapshot, command=handle_command,
  load=load_config, start=start_driver, language=read_language, poll=poll_driver, setup=function(driver) S.driver=driver end,
  error=function(value) S.last_error=value end}
 """)
@@ -132,3 +142,23 @@ assert api.state().config.classic_interval_ms == 20
 assert api.command("set_config", lua_value({"auto_connect": True}))[0] is False
 assert api.state().config.auto_connect is False and runtime.globals().policy == 0
 print("Lua service: command completion, stale error, language and persistence checks passed")
+
+# A different page can take control. Old heartbeats cannot take it back.
+def submit(client, seq, buttons, **flags):
+    return api.remote.apply(lua_value(dict(client=client, seq=seq, buttons=buttons, **flags)))
+
+before = python_value(api.state().output)
+assert submit("test-one", 1, 17, takeover=True)
+api.publish()
+assert api.state().output.buttons == 17
+assert submit("test-one", 1, 0)[2] == 409
+assert submit("test-two", 1, 0, takeover=True)
+assert submit("test-one", 2, 17)[2] == 409
+assert submit("test-two", 2, 0, release=True)
+api.publish()
+assert python_value(api.state().output) == before
+assert submit("test-one", 3, 17, takeover=True)
+runtime.globals().now_ms = 3100
+assert api.remote.expire()
+api.publish()
+assert python_value(api.state().output) == before

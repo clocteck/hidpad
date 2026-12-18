@@ -387,8 +387,12 @@ local function remember_output(output)
   S.last_output = last
 end
 
+local remote = assert(loadfile(APP.APP_DIR .. "/remote_input.lua"))()(millis)
+
 local function publish(raw)
+  remote.expire()
   update_output(raw)
+  remote.overlay(S.output)
   -- 仅用一个整数锁存 Web 两次轮询之间出现的短按，不创建事件表或额外定时器。
   S.web_button_events = S.web_button_events | (tonumber(S.output.buttons) or 0)
   debug_buttons(raw, S.output)
@@ -836,6 +840,33 @@ end
 local function register_route_set(base)
   if type(base) ~= "string" or base == "" then return end
   local get, post = httpd.GET or "GET", httpd.POST or "POST"
+  local function asset(name, mime)
+    return function()
+      local body = file.getcontents(APP.APP_DIR .. "/" .. name)
+      if not body then return response("404 Not Found", "text/plain", "Missing " .. name) end
+      return response("200 OK", mime .. "; charset=utf-8", body)
+    end
+  end
+  local page = asset("remote.html", "text/html")
+  register_route(get, base .. "/remote", page)
+  register_route(get, base .. "/remote/", page)
+  register_route(get, base .. "/remote.js", asset("remote.js", "application/javascript"))
+  register_route(get, base .. "/keyboard_mapping.js", asset("keyboard_mapping.js", "application/javascript"))
+  register_route(get, base .. "/api/remote", function()
+    if remote.expire() then publish(S.raw) end
+    return json_response("200 OK", { ok=true, remote=remote.state(), output=S.output })
+  end)
+  register_route(post, base .. "/api/remote", function(req)
+    local raw, err = read_body(req, 512)
+    if not raw then return json_response("400 Bad Request", { ok=false, error=err }) end
+    local doc = json_decode(raw)
+    local ok, message, code = remote.apply(doc)
+    publish(S.raw)
+    if not ok then
+      return json_response(code == 409 and "409 Conflict" or "400 Bad Request", { ok=false, error=message })
+    end
+    return json_response("200 OK", { ok=true })
+  end)
   register_route(get, base, page_response)
   register_route(get, base .. "/", page_response)
   register_route(get, base .. "/api/state", function() return json_response("200 OK", state_snapshot()) end)
@@ -1012,6 +1043,11 @@ end
 load_config()
 S.enabled = S.config.enabled ~= false
 start_web()
+-- Keep the release watchdog independent of Bluetooth polling.
+APP.timers.remote = tmr.create()
+APP.timers.remote:alarm(100, tmr.ALARM_AUTO, function()
+  if remote.expire() then publish(S.raw) end
+end)
 if not controller or not controller.publish or not ipc or not ipc.listen then
   S.driver_error = "固件版本不支持：需要 BLE ABI、controller.publish 和 ipc.listen"
   S.last_error = S.driver_error
